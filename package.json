@@ -1,0 +1,17 @@
+{
+  "name": "qqbot-standalone",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "QQ 官方机器人独立应用",
+  "main": "src/main.mjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/main.mjs",
+    "dev": "node src/main.mjs --verbose",
+    "check": "node tools/check.mjs"
+  },
+  "dependencies": {}
+}

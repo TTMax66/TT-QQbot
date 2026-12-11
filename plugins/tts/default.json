@@ -1,0 +1,23 @@
+{
+  "enabled": false,
+  "mode": "custom",
+  "endpoint": {
+    "url": "",
+    "path": "/audio/speech",
+    "apiKey": "",
+    "model": "",
+    "voice": "",
+    "speed": 1,
+    "responseFormat": "wav",
+    "extraBody": {},
+    "extraHeaders": {}
+  },
+  "maxChars": 400,
+  "voices": [],
+  "timeoutSec": 60,
+  "cache": true,
+  "cacheLimit": 200,
+  "fallbackText": true,
+  "jumpOnSend": false,
+  "ffmpeg": ""
+}

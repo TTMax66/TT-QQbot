@@ -1,0 +1,1587 @@
+<!DOCTYPE html>
+<!--
+  QQ 对话记录（只读 + 记忆编辑）
+
+  设计约束（用户明确要求）：
+    · 左边选群/私聊，右边看对话；**没有输入框、没有发送、没有上传**；
+    · 图片/视频/语音只显示文字（有 AI 分析就显示分析结果），不加载媒体文件；
+    · 最新消息在页面最下面，顶部按钮「加载更早」按分段往回翻；
+    · 每条都能展开原始记录（含 AI 分析补丁）；未交给模型的消息也要出现，并标明原因；
+    · 记忆按群隔离，人物档案全局共享，都可以在这里编辑/删除。
+
+  这里是纯静态页：所有数据走同源 `/qq-channel/console/api/*`，没有构建步骤。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QQ 对话记录</title>
+<style>
+  :root{
+    --bg:#faf9f6; --panel:#fff; --panel2:#f6f4ee; --line:#e6e4dd; --line2:#f1efe8;
+    --text:#2c2c2a; --muted:#888780; --muted2:#5f5e5a;
+    --accent:#185fa5; --accent-bg:#e6f1fb; --accent-line:#c9e0f7;
+    --ok:#1d7a4f; --ok-bg:#e8f5ee; --warn:#9a6200; --warn-bg:#fdf3e3;
+    --err:#a32d2d; --err-bg:#fcebeb; --chip:#f1efe8;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#1c1c1b; --panel:#242423; --panel2:#2c2c2a; --line:#3a3a37; --line2:#323230;
+      --text:#e8e6e0; --muted:#9a988f; --muted2:#c2c0b6;
+      --accent:#7fb2e5; --accent-bg:#1e3550; --accent-line:#2f4f70;
+      --ok:#7fd0a3; --ok-bg:#1e3a2a; --warn:#e5b567; --warn-bg:#3a2f1c;
+      --err:#f0a0a0; --err-bg:#3d2222; --chip:#33332f;
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font:14px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--text);background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
+  button,input,select,textarea{font:inherit;color:inherit}
+  button{cursor:pointer}
+  header{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex:none}
+  header b{font-size:15px;font-weight:600;white-space:nowrap}
+  .badge{font-size:12px;color:var(--muted2);background:var(--chip);padding:2px 8px;border-radius:6px;white-space:nowrap}
+  .spacer{flex:1}
+  .search{display:flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:4px 8px;min-width:200px}
+  .search input{border:0;background:transparent;outline:none;width:100%;font-size:13px;min-width:70px}
+  .search kbd{font-size:10px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+  .search .sclear{border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:13px;line-height:1;padding:0 2px}
+  .search .sclear:hover{color:var(--err)}
+  .scope{display:flex;gap:2px;border-left:1px solid var(--line);padding:0 0 0 8px;align-items:center}
+  .scope.hide{display:none}
+  .sbtn{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:3px 8px;font-size:11.5px;color:var(--muted);white-space:nowrap;cursor:pointer}
+  .sbtn:hover{border-color:var(--accent);color:var(--accent)}
+  .sbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn{border:1px solid var(--line);background:var(--panel);border-radius:7px;padding:5px 10px;font-size:12.5px}
+  .btn:hover{border-color:var(--accent);color:var(--accent)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.primary:hover{opacity:.9;color:#fff}
+  .btn.danger{color:var(--err);border-color:var(--line)}
+  .btn.danger:hover{border-color:var(--err)}
+  .btn:disabled{opacity:.45;cursor:default}
+  main{flex:1;display:flex;min-height:0}
+  aside{width:280px;flex:none;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+  .side-head{padding:10px 12px 6px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+  .side-head .spacer{flex:1}
+  #convs{flex:1;overflow:auto;padding-bottom:8px}
+  .conv{padding:8px 12px;border-bottom:1px solid var(--line2);cursor:pointer}
+  .conv:hover{background:var(--panel2)}
+  .conv.sel{background:var(--accent-bg)}
+  .conv .t{display:flex;align-items:center;gap:6px}
+  .conv .t b{font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1}
+  .conv .t span{font-size:11px;color:var(--muted)}
+  .conv .p{color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+  .conv .m{color:var(--muted);font-size:11px;margin-top:1px;display:flex;gap:8px}
+  .side-foot{border-top:1px solid var(--line);padding:7px 12px;font-size:11.5px;color:var(--muted);display:flex;gap:10px;flex-wrap:wrap}
+  section{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
+  .chead{display:flex;align-items:center;gap:10px;padding:9px 14px;border-bottom:1px solid var(--line);background:var(--panel);flex:none}
+  .chead .title{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chead .sub{font-size:11.5px;color:var(--muted);white-space:nowrap}
+  .tabs{display:flex;gap:2px;margin-left:auto}
+  .tabs button{border:0;background:transparent;padding:5px 10px;border-radius:6px;font-size:12.5px;color:var(--muted)}
+  .tabs button.on{background:var(--chip);color:var(--text)}
+  .feed{flex:1;overflow:auto;padding:0 16px 24px;min-height:0}
+  .more{position:sticky;top:0;z-index:3;display:flex;justify-content:center;gap:6px;flex-wrap:wrap;padding:8px 0 6px;background:linear-gradient(var(--bg) 65%,transparent)}
+  /* 定时任务：绿=待触发、红=已删除、灰=已触发（颜色跟着 --ok/--err/muted 走，暗色也看得清） */
+  .st{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;white-space:nowrap;flex:none}
+  .st.pending{color:var(--ok);background:var(--ok-bg)}
+  .st.deleted{color:var(--err);background:var(--err-bg)}
+  .st.fired{color:var(--muted);background:var(--chip)}
+  .remlist{margin-top:10px}
+  .remrow{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line2);font-size:13px}
+  .remrow.done{opacity:.82}
+  .remrow .rk{color:var(--muted2);font-size:12px;flex:none}
+  .remrow b{font-weight:600;flex:none;font-variant-numeric:tabular-nums}
+  .remrow .dim{color:var(--muted);font-size:11.5px;flex:none}
+  .remrow .rt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted2)}
+  .remrow .ops2{display:flex;gap:4px;flex:none}
+  .redit{display:flex;gap:6px;flex-wrap:wrap;width:100%}
+  .redit input,.redit select{border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:5px 7px;font-size:12.5px;color:var(--text)}
+  .redit textarea{flex:1 0 100%;min-height:64px;border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:6px 8px;font-size:12.5px;color:var(--text);resize:vertical}
+  .redit .rdnote{flex:1 0 100%;font-size:11.5px;color:var(--muted)}
+  .redit .ops{flex:1 0 100%;display:flex;gap:6px}
+  .more button{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 14px;font-size:12px;color:var(--muted2)}
+  .more button:hover{border-color:var(--accent);color:var(--accent)}
+  .day{display:flex;justify-content:center;margin:12px 0 6px;font-size:11px;color:var(--muted)}
+  .day span{background:var(--chip);border-radius:6px;padding:2px 8px}
+  .msg{max-width:76%;margin:6px 0;display:flex;flex-direction:column;align-items:flex-start}
+  .msg.out{align-items:flex-end;margin-left:auto}
+  .msg .h{display:flex;gap:7px;align-items:baseline;font-size:11px;color:var(--muted);margin:0 4px 2px;flex-wrap:wrap}
+  .msg .h b{font-weight:500;color:var(--muted2);font-size:11.5px}
+  .msg .b{padding:7px 11px;border-radius:10px;background:var(--panel);border:1px solid var(--line);white-space:pre-wrap;word-break:break-word;font-size:13.5px}
+  .msg.out .b{background:var(--accent-bg);border-color:var(--accent-line)}
+  .msg .b:empty{display:none}
+  .msg .att{margin:3px 2px 0;font-size:12px;color:var(--muted2);background:var(--panel2);border:1px dashed var(--line);border-radius:7px;padding:4px 8px;max-width:100%}
+  .msg .att .k{color:var(--accent);font-weight:500}
+  .msg .att .ai{color:var(--ok);font-size:11px}
+  .msg .att .no{color:var(--muted);font-size:11px}
+  /* 摘要页：讧‘当前 / 旧卷 / 历仜’保拉廘黈繲農协孑 */
+  .sec{margin:18px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .sec .h{font-size:13px;font-weight:600}
+  .sec .n{font-size:11.5px;color:var(--muted2)}
+  .card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:var(--panel)}
+  .card.main{border-color:var(--accent)}
+  .card.dep{border-color:var(--warn);background:var(--warn-bg)}
+  .card .meta{font-size:11.5px;color:var(--muted2);margin-bottom:6px;line-height:1.7}
+  .card .body{white-space:pre-wrap;margin:0;font:inherit;line-height:1.6}
+  .card .body.clip{max-height:150px;overflow:auto;opacity:.85}
+  .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+  .acts .btn{font-size:12px;padding:4px 9px}
+  .hint{font-size:11.5px;color:var(--muted2);margin-top:6px;line-height:1.6}
+  .bar{display:flex;align-items:center;gap:8px;margin:10px 0 6px}
+  .bar .btn{font-size:12px;padding:4px 9px}
+  .tag{font-size:10.5px;border-radius:5px;padding:0 5px;line-height:16px;background:var(--chip);color:var(--muted2)}
+  .tag.warn{background:var(--warn-bg);color:var(--warn)}
+  .tag.ok{background:var(--ok-bg);color:var(--ok)}
+  .tag.err{background:var(--err-bg);color:var(--err)}
+  .msg details{margin:2px 4px 0}
+  .msg summary{font-size:10.5px;color:var(--muted);cursor:pointer;list-style:none}
+  .msg summary::-webkit-details-marker{display:none}
+  .msg summary:before{content:"▸ "}
+  .msg details[open] summary:before{content:"▾ "}
+  .msg pre{margin:4px 0 0;padding:8px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;font:11px/1.5 var(--mono);max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-all;max-width:min(720px,80vw)}
+  .sys{display:flex;justify-content:center;margin:8px 0;font-size:11.5px;color:var(--muted)}
+  .sys span{background:var(--panel2);border-radius:6px;padding:2px 8px;max-width:80%;text-align:center}
+  .empty{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:13px;padding:24px;text-align:center}
+  .panel{flex:1;overflow:auto;padding:14px 18px 28px;min-height:0}
+  .panel h3{margin:0 0 8px;font-size:13.5px}
+  .panel .hint{font-size:12px;color:var(--muted);margin-bottom:10px}
+  .card{border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:10px 12px;margin-bottom:9px}
+  .card .top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
+  .card .top b{font-size:12.5px;color:var(--text);font-weight:500}
+  .card textarea{width:100%;margin-top:6px;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);resize:vertical;min-height:44px;font-size:13px;line-height:1.55}
+  .card .ops{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center}
+  .card .ops .spacer{flex:1}
+  .chip{display:inline-flex;align-items:center;gap:4px;background:var(--chip);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--muted2);margin:2px 4px 2px 0}
+  .chip button{border:0;background:transparent;color:var(--muted);padding:0 2px;font-size:12px;line-height:1}
+  .chip button:hover{color:var(--err)}
+  .addbox{border:1px dashed var(--line);border-radius:9px;padding:10px 12px;margin-bottom:12px;background:var(--panel2)}
+  .addbox .row{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap}
+  .addbox select,.addbox input{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:4px 6px;font-size:12px}
+  .addbox textarea{width:100%;min-height:64px;padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:var(--panel);resize:vertical;font-size:13px;line-height:1.55}
+  .result{border-bottom:1px solid var(--line2);padding:8px 12px;cursor:pointer}
+  .result:hover{background:var(--panel2)}
+  .result .t{font-size:12.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .result .s{font-size:11.5px;color:var(--muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .result .d{font-size:10.5px;color:var(--muted);margin-top:1px}
+  .result .rtag{display:inline-block;font-size:10px;line-height:1.5;padding:0 5px;border-radius:4px;background:var(--chip);color:var(--muted2);margin-right:5px;font-weight:400;vertical-align:1px}
+  .result.sel{background:var(--accent-bg)}
+  .result.sel .t{color:var(--accent)}
+  .more .latest{border:1px solid var(--accent-line);background:var(--accent-bg);color:var(--accent)}
+  /* 定位高亮：点搜索结果后，右侧那一条要"跳出来"让人一眼看到 */
+  .flash{animation:flashPulse 2.6s ease-out;border-radius:10px}
+  @keyframes flashPulse{
+    0%{box-shadow:0 0 0 3px var(--accent),0 0 16px 4px var(--accent-line)}
+    70%{box-shadow:0 0 0 3px var(--accent),0 0 16px 4px var(--accent-line)}
+    100%{box-shadow:0 0 0 3px transparent,0 0 0 0 transparent}
+  }
+  .chk{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--muted2);white-space:nowrap}
+  .chk input[type=checkbox]{accent-color:var(--accent)}
+  .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#000c;color:#fff;padding:8px 14px;border-radius:8px;font-size:12.5px;opacity:0;pointer-events:none;transition:opacity .18s;z-index:20;max-width:80vw}
+  .toast.on{opacity:1}
+  .toast.err{background:#a32d2dee}
+  @media (max-width:760px){aside{width:210px}.msg{max-width:88%}.search{min-width:140px}}
+</style>
+</head>
+<body>
+<header>
+  <b>QQ 对话记录</b>
+  <span class="badge" id="stat">读取中…</span>
+  <span class="spacer"></span>
+  <label class="search"><input id="q" placeholder="搜对话…" autocomplete="off"><button type="button" class="sclear" id="sclear" title="清空搜索">✕</button><kbd>/</kbd></label>
+  <span class="scope hide" id="scope">
+    <button class="sbtn" data-scope="current">搜当前会话</button>
+    <button class="sbtn on" data-scope="global">搜全局</button>
+  </span>
+  <button class="btn" id="refresh" title="重新读取">刷新</button>
+</header>
+<main>
+  <aside>
+    <div class="side-head"><span id="side-title">会话</span><span class="spacer"></span><span id="side-count"></span></div>
+    <div id="convs"></div>
+    <div class="side-foot" id="side-foot"></div>
+  </aside>
+  <section>
+    <div class="chead">
+      <div class="title" id="ctitle">选择一个会话</div>
+      <div class="sub" id="csub"></div>
+      <div class="tabs">
+        <button data-tab="conv" class="on">对话</button>
+        <button data-tab="memory">记忆</button>
+        <button data-tab="people">人物</button>
+        <button data-tab="remind">定时</button>
+        <button data-tab="summary">摘要</button>
+      </div>
+    </div>
+    <div class="feed" id="feed"><div class="empty">左边选一个群或私聊，这里显示全部收发记录（只读）。</div></div>
+    <div class="panel" id="panel" style="display:none"></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+<script>
+(function(){
+  'use strict';
+  var API = '/qq-channel/console/api';
+  var S = { convs: [], cur: '', reminders: [], tab: 'conv', cursor: null, records: [], mem: [], memAll: false, people: [], peopleAll: false, summary: null, sumOldOpen: false, members: {}, loading: false, token: 0, query: '', results: null, activeResult: -1, searchScope: 'global', live: null, liveFrozen: false };
+
+  function $(id){ return document.getElementById(id); }
+  function esc(v){ return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function pad(n){ return n < 10 ? '0'+n : ''+n; }
+  function fmtTime(ts){ var d = new Date(Number(ts) || Date.now()); return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds()); }
+  function fmtDay(ts){ var d = new Date(Number(ts) || Date.now()); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+  function fmtShort(ts){
+    var d = new Date(Number(ts) || Date.now()), now = new Date();
+    if (d.toDateString() === now.toDateString()) return pad(d.getHours())+':'+pad(d.getMinutes());
+    return (d.getMonth()+1)+'/'+d.getDate()+' '+pad(d.getHours())+':'+pad(d.getMinutes());
+  }
+  function fmtBytes(n){ n = Number(n)||0; if (n < 1024) return n+' B'; if (n < 1048576) return (n/1024).toFixed(1)+' KB'; return (n/1048576).toFixed(1)+' MB'; }
+  function shortId(id){ id = String(id||''); return id.length > 8 ? id.slice(-6) : id; }
+  function withQs(path){ var s = location.search || ''; if (!s) return path; return path + (path.indexOf('?') >= 0 ? '&' : '?') + s.slice(1); }
+  function toast(msg, isErr){
+    var t = $('toast'); t.textContent = msg; t.className = 'toast on' + (isErr ? ' err' : '');
+    clearTimeout(toast._t); toast._t = setTimeout(function(){ t.className = 'toast'; }, 2600);
+  }
+  async function api(path, opts){
+    var res = await fetch(withQs(path), Object.assign({ headers: { accept: 'application/json' } }, opts || {}));
+    var body = null;
+    try { body = await res.json(); } catch (e) { body = null; }
+    if (!res.ok) throw new Error((body && body.note) || ('HTTP ' + res.status));
+    if (body && body.ok === false) throw new Error(body.note || '接口返回失败');
+    return body || {};
+  }
+  function convTitle(c){
+    if (!c) return '会话';
+    if (c.alias) return c.alias;
+    return (c.scene === 'c2c' ? '私聊 ' : '群 ') + shortId(c.targetId);
+  }
+
+  // ---------------- 会话清单 ----------------
+  async function loadOverview(){
+    var data = await api(API + '/overview');
+    S.convs = data.conversations || [];
+    var st = data.stats || {};
+    $('stat').textContent = (st.conversations || 0) + ' 个会话 · ' + (st.messages || 0) + ' 条 · ' + fmtBytes(st.bytes);
+    $('side-count').textContent = S.convs.length ? S.convs.length + ' 个' : '';
+    $('side-foot').innerHTML =
+      '记忆 ' + ((data.memory && data.memory.total) || 0) + ' 条 · 人物 ' + ((data.people && data.people.total) || 0) + ' 个' +
+      (st.root ? '<span title="' + esc(st.root) + '">存档 ' + esc(fmtBytes(st.bytes)) + '</span>' : '');
+    renderConvs();
+    if (!S.cur) {
+      var qs = new URLSearchParams(location.search);
+      var want = qs.get('key');
+      var pick = (want && S.convs.some(function(c){ return c.key === want; })) ? want : (S.convs[0] && S.convs[0].key);
+      if (pick) await openConv(pick, { keepTab: true });
+    }
+  }
+  function renderConvs(){
+    var box = $('convs');
+    if (S.results) { renderResults(box); return; }
+    if (!S.convs.length) { box.innerHTML = '<div class="empty" style="padding:26px 16px">还没有记录。群里说句话就会出现在这里。</div>'; return; }
+    box.innerHTML = S.convs.map(function(c){
+      var sel = c.key === S.cur ? ' sel' : '';
+      return '<div class="conv' + sel + '" data-key="' + esc(c.key) + '">' +
+        '<div class="t"><b>' + esc(convTitle(c)) + '</b><span>' + esc(fmtShort(c.lastAt)) + '</span></div>' +
+        '<div class="p">' + esc(c.lastWho ? c.lastWho + '：' : '') + esc(c.lastText || '（还没有内容）') + '</div>' +
+        '<div class="m"><span>' + (c.count || 0) + ' 条</span><span>' + (c.segments || 0) + ' 段</span>' +
+          (c.memoryCount ? '<span>记忆 ' + c.memoryCount + '</span>' : '') + '</div>' +
+      '</div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.conv'), function(el){
+      el.onclick = function(){ void openConv(el.getAttribute('data-key')); };
+    });
+  }
+
+  // ---------------- 对话 ----------------
+  async function openConv(key, opts){
+    opts = opts || {};
+    S.cur = key; S.results = null; S.peopleAll = false; S.cursor = null; S.records = [];
+    $('side-title').textContent = '会话';
+    // 在「定时」页点左边的会话，就留在定时页（方便按会话切换看任务），别硬拉回对话
+    if (!opts.keepTab && S.tab !== 'remind') S.tab = 'conv';
+    var c = S.convs.filter(function(x){ return x.key === key; })[0];
+    $('ctitle').textContent = convTitle(c) + (c ? '（' + (c.scene === 'c2c' ? '私聊' : '群聊') + '）' : '');
+    $('csub').textContent = c ? (c.count || 0) + ' 条 · ' + (c.segments || 0) + ' 段' : '';
+    renderConvs();
+    switchTab(S.tab);
+    // `noMessages`：定位搜索结果时由调用方直接按 `around` 取那一页，不必先拉最新一页再跳
+    if (S.tab === 'conv' && !opts.noMessages) {
+      await loadMessages({});
+      renderFeed();
+    }
+    await loadReminders();
+    if (S.tab === 'remind') renderRemind();
+    startLive();
+  }
+
+  async function loadMessages(opts){
+    opts = opts || {};
+    if (!S.cur) return;
+    var token = ++S.token;
+    var limit = opts.limit || 400;
+    var path = API + '/messages?key=' + encodeURIComponent(S.cur) + '&limit=' + limit;
+    if (opts.seg) path += '&seg=' + encodeURIComponent(opts.seg);
+    if (opts.before != null) path += '&before=' + encodeURIComponent(opts.before);
+    if (opts.around != null) path += '&around=' + encodeURIComponent(opts.around);
+    try {
+      var data = await api(path);
+      if (token !== S.token) return;
+      var list = data.records || [];
+      /**
+       * 实时追加的冻结规则。
+       *
+       * 用 `around` 定位到历史消息后，如果还让 `startLive` 每 10 秒把最新 120 条合并进来，
+       * 中间隔着一大段、页面高度一变，滚动位置就会"跳走"（用户实测：定位后过几秒自己滑走）。
+       * 所以**定位页一律冻结**；只有"重新加载最新一页"（无 seg/around/before，且不是 prepend）才解冻。
+       */
+      if (opts.around != null || opts.highlight != null) S.liveFrozen = true;
+      else if (!opts.prepend && opts.seg == null && opts.before == null) S.liveFrozen = false;
+      if (opts.prepend) {
+        var feed0 = $('feed');
+        var oldH = feed0.scrollHeight, oldTop = feed0.scrollTop;
+        S.records = mergeRecords(list.concat(S.records));
+        renderFeed();
+        feed0.scrollTop = oldTop + (feed0.scrollHeight - oldH);
+      } else {
+        S.records = mergeRecords(list);
+        renderFeed();
+        // 定位页交给 highlight() 把目标滚到中间；先滚到底会白闪一下
+        if (opts.around == null && opts.highlight == null) scrollBottom();
+      }
+      S.cursor = data.nextCursor || null;
+      if (data.segIndex != null) $('csub').textContent = (c2count() || 0) + ' 条 · 第 ' + (data.segIndex + 1) + '/' + data.total + ' 段';
+      updateMore(data);
+      if (opts.highlight != null) highlight(opts.highlight);
+      S.loading = false;
+    } catch (err) {
+      S.loading = false;
+      toast('读对话失败：' + (err && err.message || err), true);
+    }
+  }
+  function c2count(){
+    var c = S.convs.filter(function(x){ return x.key === S.cur; })[0];
+    return c ? c.count : 0;
+  }
+  function mergeRecords(list){
+    var map = {};
+    (S.records || []).forEach(function(r){ if (r && r.id) map[r.id] = r; });
+    (list || []).forEach(function(r){ if (r && r.id) map[r.id] = r; });
+    var out = Object.keys(map).map(function(k){ return map[k]; });
+    out.sort(function(a, b){ return (Number(a.ts)||0) - (Number(b.ts)||0) || String(a.id).localeCompare(String(b.id)); });
+    return out;
+  }
+  function updateMore(data){
+    var box = document.querySelector('.more');
+    if (!box) return;
+    var btn = box.querySelector('button');
+    if (!S.cursor) { btn.textContent = '已经到最早了'; btn.disabled = true; }
+    else { btn.textContent = '↑ 加载更早（第 ' + ((data && data.segIndex != null) ? (data.segIndex + 1) : '?') + ' 段）'; btn.disabled = false; }
+  }
+  function renderFeed(){
+    var feed = $('feed');
+    if (S.tab !== 'conv') return;
+    if (!S.records.length) {
+      feed.innerHTML = '<div class="empty">这个会话还没有记录。</div>';
+      return;
+    }
+    // 定位到历史页时给一个「回到最新」：否则实时追加被冻结，用户只能靠顶部刷新
+    var html = '<div class="more">' +
+      '<button type="button" data-more="1">↑ 加载更早</button>' +
+      (S.liveFrozen ? '<button type="button" class="latest" data-latest="1">回到最新（不自动追加）</button>' : '') +
+    '</div>';
+    var lastDay = '';
+    var inRaw = '';
+    for (var i = 0; i < S.records.length; i++) {
+      var r = S.records[i];
+      var day = fmtDay(r.ts);
+      if (day !== lastDay) { html += '<div class="day"><span>' + esc(day) + '</span></div>'; lastDay = day; }
+      html += recordEl(r);
+      inRaw += '';
+    }
+    feed.innerHTML = html;
+    var btn = feed.querySelector('[data-more]');
+    if (btn) {
+      btn.disabled = !S.cursor;
+      btn.textContent = S.cursor ? '↑ 加载更早' : '已经到最早了';
+      btn.onclick = loadMore;
+    }
+    var latest = feed.querySelector('[data-latest]');
+    if (latest) latest.onclick = function(){ void loadMessages({}); };
+  }
+
+  /**
+   * 定时任务（独立 tab）。
+   *
+   * 以前塞在对话顶部：任务一多就得滑到最上面才看得见，用户明确要求挪成 tab。
+   * 这里只做"看 + 改"，真正的触发在插件主进程里——关掉网页不影响定时。
+   *
+   * 状态：绿「待触发/待发送」、灰「已触发/已发送」、红「已删除」。
+   * **触发过和取消过的都留在列表里**，留个记录；只有还在等的能编辑/取消。
+   */
+  /**
+   * 定时列表。
+   *
+   * 默认只看当前会话；`all` 或「全局搜索」时拉全部会话——
+   * 全局搜到的任务可能属于别的会话，点它时要能定位过去。
+   */
+  async function loadReminders(opts){
+    opts = opts || {};
+    var all = opts.all === true || remindShowAll();
+    try {
+      var path = API + '/reminders' + (!all && S.cur ? '?key=' + encodeURIComponent(S.cur) : '');
+      var r = await fetch(path);
+      var d = await r.json();
+      S.reminders = d && d.ok ? (d.items || []) : [];
+    } catch (e) {
+      S.reminders = [];
+    }
+  }
+
+  /** 定时面板当前是不是"全部会话"视图。 */
+  function remindShowAll(){
+    if (!S.cur) return true;
+    return S.query ? S.searchScope === 'global' : false;
+  }
+
+  /** 按搜索词过滤定时（内容 / 时间 / 类型 / 状态 / MD / @ 都算）。 */
+  function filteredReminders(){
+    var all = S.reminders || [];
+    if (!S.query) return all;
+    var ql = S.query.toLowerCase();
+    return all.filter(function(x){
+      return (x.text || '').toLowerCase().indexOf(ql) >= 0
+        || (x.when || '').toLowerCase().indexOf(ql) >= 0
+        || (x.kind || '').toLowerCase().indexOf(ql) >= 0
+        || (x.statusLabel || '').toLowerCase().indexOf(ql) >= 0
+        || (x.mention || '').toLowerCase().indexOf(ql) >= 0
+        || ((x.markdown ? 'markdown md' : '')).indexOf(ql) >= 0;
+    });
+  }
+
+  /** 会话 key → 场景（私聊 / 群聊）。 */
+  function sceneOfKey(key){
+    return String(key || '').indexOf('c2c:') === 0 ? 'c2c' : 'group';
+  }
+
+  /** 群成员下拉的选项（`selected` 不在名册里也补一条，免得保存时被静默清掉）。 */
+  function memberOptions(key, selected){
+    var list = S.members[key] || [];
+    var out = '<option value="">不 @ 任何人</option>';
+    var seen = {};
+    list.forEach(function(m){
+      seen[m.openid] = 1;
+      out += '<option value="' + esc(m.openid) + '"' + (m.openid === selected ? ' selected' : '') + '>' +
+        esc(m.name || shortId(m.openid)) + '（' + esc(shortId(m.openid)) + '）' +
+        (m.role ? '·' + esc(m.role) : '') + '</option>';
+    });
+    if (selected && !seen[selected]) {
+      out += '<option value="' + esc(selected) + '" selected>' + esc(shortId(selected)) + '（不在成员名册）</option>';
+    }
+    return out;
+  }
+
+  /** 拉群成员并填充下拉（有缓存；私聊直接空）。 */
+  async function fillWhoSelect(sel, key, selected){
+    if (!sel) return;
+    if (sceneOfKey(key) !== 'group') { sel.innerHTML = '<option value="">私聊不能 @ 人</option>'; sel.disabled = true; return; }
+    if (!S.members[key]) {
+      try {
+        var d = await api(API + '/members?key=' + encodeURIComponent(key));
+        S.members[key] = (d && d.members) || [];
+      } catch (e) { S.members[key] = []; }
+    }
+    sel.innerHTML = memberOptions(key, selected);
+  }
+
+  /**
+   * Markdown / @ 的可用性。
+   *
+   * 两条硬限制（平台层面）：只有「到点直接发」用得上（wake 发什么由模型定）；
+   * 只有群聊支持（私聊没有 Markdown，也没有 @ 某人）。
+   * 不可用时**禁用并给一行说明**，不要让用户填了才发现没生效。
+   */
+  function syncRemindCtl(kind, md, who, scene, note){
+    var isSend = kind === 'send';
+    var isGroup = scene === 'group';
+    var ok = isSend && isGroup;
+    if (md) { md.disabled = !ok; if (!isGroup) md.checked = false; }
+    if (who) { who.disabled = !ok; if (!isGroup) who.value = ''; }
+    if (note) {
+      note.textContent = !isSend
+        ? 'wake = 到点要告诉我的任务（发什么由模型临场决定）；send = 到点直接发这句写好的话。Markdown / @ 只对 send 生效。'
+        : (!isGroup
+            ? '私聊不支持 Markdown，也不能 @ 人；到点会按纯文本直接发。'
+            : 'send = 到点直接发这句写好的话；Markdown 改变排版，@ 会在消息里提醒对方。');
+    }
+  }
+
+  /** 毫秒时间戳 → `datetime-local` 的值（2026-11-01T06:00）。 */
+  function dtLocal(ts){
+    var d = new Date(Number(ts) || Date.now());
+    return d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function remindRow(x){
+    var st = x.status || 'pending';
+    var kind = x.kind === 'send' ? '直接发' : '叫醒';
+    var body = (st === 'fired' && x.firedText) ? x.firedText : (x.text || '');
+    var badge = '<span class="st ' + esc(st) + '">' + esc(x.statusLabel || '') + '</span>';
+    var tail = st === 'pending' ? ''
+      : '<span class="dim">' + (st === 'fired'
+          ? '触发于 ' + esc(x.firedWhen || '')
+          : '撤销于 ' + esc(x.deletedWhen || '') + (x.deletedBy === 'web' ? '（网页）' : '')) + '</span>';
+    var ops = st === 'pending'
+      ? '<span class="ops2">' +
+          '<button class="btn" data-redit="' + esc(x.id) + '">编辑</button>' +
+          '<button class="btn danger" data-rdel="' + esc(x.id) + '">取消</button>' +
+        '</span>'
+      : '';
+    // 发送方式也标出来：一眼看出这条到点是"带排版"还是"@了谁"
+    var extras =
+      (x.markdown ? '<span class="tag">MD</span>' : '') +
+      (x.mention ? '<span class="tag">@' + esc(shortId(x.mention)) + '</span>' : '');
+    return '<div class="remrow' + (st === 'pending' ? '' : ' done') + '" data-id="' + esc(x.id) + '">' +
+      badge + '<span class="rk">' + kind + '</span>' + extras + '<b>' + esc(x.when || '') + '</b>' + tail +
+      '<span class="rt" title="' + esc(body) + '">' + esc(body) + '</span>' + ops +
+    '</div>';
+  }
+
+  function renderRemind(){
+    var all = S.reminders || [];
+    var list = filteredReminders();
+    var showAll = remindShowAll();
+    var c = S.convs.filter(function(x){ return x.key === S.cur; })[0];
+    var scene = S.cur ? sceneOfKey(S.cur) : 'group';
+    var pend = list.filter(function(x){ return (x.status || 'pending') === 'pending'; }).length;
+    var html = '<h3>定时任务' + (showAll ? '（全部会话）' : '（' + esc(convTitle(c)) + '）') + '</h3>' +
+      (S.query ? '<div class="hint">搜索「' + esc(S.query) + '」：' + list.length + ' / ' + all.length + ' 条命中。</div>' : '') +
+      '<div class="hint">' + pend + ' 条待触发 · ' + list.length + ' 条记录。' +
+        '触发过、取消过的都会留在下面（只做记录，不会再触发）；只有还在等的能编辑/取消。' +
+        (S.cur ? '' : ' 左侧选一个会话可以只看它的任务。') + '</div>' +
+      '<div class="addbox"><div class="row">' +
+        '<input type="datetime-local" id="rat">' +
+        '<select id="rkind"><option value="wake">到点叫醒我</option><option value="send">到点直接发</option></select>' +
+        '<label class="chk"><input type="checkbox" id="rmd"> Markdown</label>' +
+        '<select id="rwho" style="max-width:200px"><option value="">不 @ 任何人</option></select>' +
+      '</div>' +
+      // 用 textarea 而不是 input：内容可能是一整段，单行框连占位提示都显示不全
+      '<textarea id="rtext" placeholder="内容"></textarea>' +
+      '<div class="hint" id="rtip"></div>' +
+      '<div class="ops"><button class="btn primary" id="radd">添加</button>' +
+        '<span class="tag">时间按本机时区，只支持未来、一次性</span></div></div>' +
+      '<div class="remlist">' +
+        (list.map(remindRow).join('') || '<div class="empty">还没有定时任务（可以让它「6 点叫我」）。</div>') +
+      '</div>';
+    var panel = $('panel');
+    panel.innerHTML = html;
+    if ($('radd')) $('radd').onclick = addReminder;
+    if ($('rkind')) {
+      $('rkind').onchange = function(){ syncRemindCtl($('rkind').value, $('rmd'), $('rwho'), scene, $('rtip')); };
+      syncRemindCtl($('rkind').value, $('rmd'), $('rwho'), scene, $('rtip'));
+    }
+    if (S.cur) void fillWhoSelect($('rwho'), S.cur, '');
+    panel.querySelectorAll('[data-rdel]').forEach(function(b){
+      b.onclick = function(){ return removeReminder(b.getAttribute('data-rdel')); };
+    });
+    panel.querySelectorAll('[data-redit]').forEach(function(b){
+      b.onclick = function(){ return editReminder(b.getAttribute('data-redit')); };
+    });
+  }
+
+  async function postRemind(body){
+    var r = await fetch(API + '/reminders', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return r.json();
+  }
+
+  async function addReminder(){
+    var at = (($('rat') && $('rat').value) || '').trim().replace('T', ' ');
+    var kind = $('rkind') ? $('rkind').value : 'wake';
+    var text = (($('rtext') && $('rtext').value) || '').trim();
+    var markdown = Boolean($('rmd') && $('rmd').checked);
+    var mention = ($('rwho') && $('rwho').value) || '';
+    if (!at || !text) return toast('时间和内容都要填', true);
+    if (!S.cur) return toast('先在左边选一个会话', true);
+    var d = await postRemind({
+      action: 'add', key: S.cur, at: at, kind: kind, text: text,
+      markdown: markdown, mention: mention,
+    });
+    if (!d.ok) return toast(d.note || '添加失败', true);
+    toast('已添加');
+    await loadReminders();
+    renderRemind();
+  }
+
+  async function removeReminder(id){
+    if (!window.confirm('取消这条定时任务？\n（记录会保留，标成红色的「已删除」）')) return;
+    var d = await postRemind({ action: 'remove', id: id });
+    if (!d.ok) return toast(d.note || '取消失败', true);
+    toast('已取消（记录保留）');
+    await loadReminders();
+    renderRemind();
+  }
+
+  /** 行内编辑：把这一行换成表单，保存后回列表。 */
+  function editReminder(id){
+    var x = (S.reminders || []).filter(function(v){ return v.id === id; })[0];
+    var row = $('panel').querySelector('.remrow[data-id="' + id + '"]');
+    if (!x || !row) return;
+    var scene = sceneOfKey(x.key);
+    row.innerHTML = '<div class="redit">' +
+      '<input type="datetime-local" data-eat value="' + esc(dtLocal(x.at)) + '">' +
+      '<select data-ekind>' +
+        '<option value="wake"' + (x.kind === 'wake' ? ' selected' : '') + '>到点叫醒我</option>' +
+        '<option value="send"' + (x.kind === 'send' ? ' selected' : '') + '>到点直接发</option>' +
+      '</select>' +
+      '<label class="chk"><input type="checkbox" data-emd' + (x.markdown ? ' checked' : '') + '> Markdown</label>' +
+      '<select data-ewho style="max-width:200px">' + memberOptions(x.key, x.mention || '') + '</select>' +
+      // 整段内容用 textarea，单行 input 装不下一整段、也看不到完整提示
+      '<textarea data-etext placeholder="内容">' + esc(x.text || '') + '</textarea>' +
+      '<div class="rdnote" data-enote></div>' +
+      '<div class="ops"><button class="btn primary" data-esave>保存</button>' +
+        '<button class="btn" data-ecancel>取消</button></div>' +
+    '</div>';
+    var kindSel = row.querySelector('[data-ekind]');
+    var mdEl = row.querySelector('[data-emd]');
+    var whoEl = row.querySelector('[data-ewho]');
+    var noteEl = row.querySelector('[data-enote]');
+    syncRemindCtl(kindSel.value, mdEl, whoEl, scene, noteEl);
+    kindSel.onchange = function(){ syncRemindCtl(kindSel.value, mdEl, whoEl, scene, noteEl); };
+    void fillWhoSelect(whoEl, x.key, x.mention || '');
+    row.querySelector('[data-ecancel]').onclick = function(){ renderRemind(); };
+    row.querySelector('[data-esave]').onclick = async function(){
+      var at = ((row.querySelector('[data-eat]').value) || '').trim().replace('T', ' ');
+      var text = ((row.querySelector('[data-etext]').value) || '').trim();
+      if (!at || !text) return toast('时间和内容都要填', true);
+      var d = await postRemind({
+        action: 'update', id: id, at: at,
+        kind: kindSel.value, text: text,
+        markdown: Boolean(mdEl && mdEl.checked),
+        mention: (whoEl && whoEl.value) || '',
+      });
+      if (!d.ok) return toast(d.note || '保存失败', true);
+      toast('已保存');
+      await loadReminders();
+      renderRemind();
+    };
+  }
+
+  function aiFor(rec, i){
+    var ai = Array.isArray(rec.ai) ? rec.ai : [];
+    for (var k = 0; k < ai.length; k++) if (ai[k] && ai[k].index === i) return ai[k];
+    if (ai[i] && (ai[i].index == null)) return ai[i];
+    return null;
+  }
+  function attLabel(kind){
+    return { image: '图片', video: '视频', voice: '语音', file: '文件' }[kind] || '附件';
+  }
+  function recordEl(r){
+    if (r.t === 'sys') {
+      return '<div class="sys"><span>' + esc(r.note || r.text || '') + (r.ts ? ' · ' + esc(fmtTime(r.ts)) : '') + '</span></div>';
+    }
+    var isOut = r.t === 'out';
+    var tags = [];
+    if (r.t === 'in') {
+      if (r.atMe) tags.push('<span class="tag">@我</span>');
+      if (r.handled === false) tags.push('<span class="tag warn">未交给模型' + (r.reason ? '：' + esc(r.reason) : '') + '</span>');
+      else if (r.handled === true) tags.push('<span class="tag ok">已交给模型</span>');
+    } else if (isOut) {
+      /**
+       * 来源标签放在「主动消息 / 被动回复」**前面**：
+       *   · 定时 send 直接发 → 「定时消息」
+       *   · 定时 wake 叫醒后模型说的 → 「唤醒消息」
+       * 原来的 mode 逻辑一个字没动，只是在前面多一个来源标签。
+       */
+      if (r.origin === 'schedule') tags.push('<span class="tag">定时消息</span>');
+      else if (r.origin === 'wake') tags.push('<span class="tag">唤醒消息</span>');
+      tags.push('<span class="tag">' + (r.mode === 'passive' ? '被动回复' : r.mode === 'proactive' ? '主动消息' : '发出') + '</span>');
+      if (r.ok === false) tags.push('<span class="tag err">发送失败' + (r.error ? '：' + esc(r.error) : '') + '</span>');
+    }
+    var who = isOut ? '机器人' : (r.who || '群友');
+    var role = !isOut && r.role ? '（' + esc(r.role) + '）' : '';
+    var body = r.text ? '<div class="b">' + esc(r.text) + '</div>' : '';
+    if (!body && r.kind === 'image') body = '<div class="b">[图片' + (r.meme ? ' ' + esc(r.meme) : '') + ']</div>';
+    var atts = '';
+    if (Array.isArray(r.attachments)) {
+      r.attachments.forEach(function(a, i){
+        var ai = aiFor(r, i);
+        var isVoice = a.kind === 'voice';
+        var desc = ai && ai.text ? esc(ai.text) : (a.asrText ? esc(a.asrText) : '');
+        // 优先按**接口事实**：附件带 superFace（faceType=6）就是表情
+        var kind = (ai && ai.kind === 'meme') || a.superFace ? '表情' : attLabel(a.kind);
+        // 语音没转写出来时显示「听不了」的原因，而不是笼统的「未分析」
+        var noDesc = isVoice
+          ? (a.asrNote ? esc(a.asrNote) : '没有转写内容（听不了）')
+          : (r.handled === false ? '没有交给模型，未分析' : '未分析');
+        atts += '<div class="att"><span class="k">' + kind + '</span>' +
+          (a.name ? ' · ' + esc(a.name) : '') +
+          (a.size ? ' · ' + fmtBytes(a.size) : '') +
+          (desc ? '<div><span class="ai">' + (isVoice ? '语音转写：' : 'AI：') + '</span>' + desc + (ai && ai.emotion && ai.emotion.length ? '（情绪：' + esc(ai.emotion.join('、')) + '）' : '') + '</div>'
+                : '<div class="no">' + noDesc + '</div>') +
+        '</div>';
+      });
+    }
+    if (Array.isArray(r.ai) && r.ai.length) {
+      r.ai.forEach(function(ai){
+        if (ai && ai.index == null && ai.text) atts += '<div class="att"><span class="k">AI</span> · ' + esc(ai.text) + '</div>';
+      });
+    }
+    if (isOut && Array.isArray(r.images)) {
+      r.images.forEach(function(img){ atts += '<div class="att"><span class="k">图片</span> · ' + esc(img) + '</div>'; });
+    }
+    if (isOut && Array.isArray(r.files)) {
+      r.files.forEach(function(f){ atts += '<div class="att"><span class="k">文件</span> · ' + esc(f) + '</div>'; });
+    }
+    var raw = '';
+    try { raw = JSON.stringify(r, null, 1); } catch (e) { raw = String(r); }
+    var line = r._line != null ? ' data-line="' + r._line + '"' : '';
+    return '<div class="msg ' + (isOut ? 'out' : 'in') + '"' + line + '>' +
+      '<div class="h"><b>' + esc(who) + '</b>' + (role ? '<span>' + role + '</span>' : '') +
+        tags.join('') + '<span>' + esc(fmtTime(r.ts)) + '</span></div>' +
+      body + atts +
+      '<details><summary>原始记录</summary><pre>' + esc(raw) + '</pre></details>' +
+    '</div>';
+  }
+  function scrollBottom(){ var f = $('feed'); f.scrollTop = f.scrollHeight; }
+  /** 定位到某条消息并高亮（和记忆/人物/定时的定位用同一套 `.flash` 动画）。 */
+  function highlight(line){
+    var el = document.querySelector('.msg[data-line="' + line + '"]');
+    if (!el) return;
+    flashEl(el);
+  }
+  /**
+   * 「加载更早」。
+   *
+   * 只负责把游标喂给 `loadMessages`（`prepend:true` 那一路），翻页逻辑只有一份。
+   *
+   * 之前这里是自己拼请求、然后 `S.records = mergeRecords(data.records)` ——
+   * **把当前显示的整段替换成了更早的一段**，看起来像"跳到上一段"而不是"往上加载"，
+   * 滚动位置也跟着乱跳。正确做法是**新取到的拼在前面**。
+   */
+  async function loadMore(){
+    if (!S.cursor) return;
+    S.loading = true;
+    try {
+      await loadMessages({
+        seg: S.cursor.seg || '',
+        before: S.cursor.before == null ? undefined : S.cursor.before,
+        prepend: true,
+      });
+    } catch (err) {
+      toast('加载更早失败：' + (err && err.message || err), true);
+    }
+    S.loading = false;
+  }
+
+  // ---------------- 搜索 ----------------
+  /**
+   * 搜索：**只搜当前 tab 那一类**，结果统一显示在左栏，点一条就定位到右侧对应项。
+   *
+   *   · 对话：只搜对话（支持「当前会话 / 全局」）；
+   *   · 记忆：只搜记忆（支持当前会话 / 全局）；
+   *   · 人物：只搜人物（当前会话 = 本会话出现过的人，全局 = 全部）；
+   *   · 定时：只搜定时（支持当前会话 / 全局）。
+   *
+   * 清空内容（输入框变空）时自动变回正常样子。
+   */
+  async function doSearch(q){
+    S.query = q;
+    S.activeResult = -1; // 新一轮搜索：上次点过的高亮作废
+    if (!q) {
+      S.results = null;
+      $('side-title').textContent = '会话';
+      renderConvs();
+      if (S.tab === 'conv') renderFeed();
+      else if (S.tab === 'memory') await loadMemory();
+      else if (S.tab === 'people') await loadPeople();
+      else if (S.tab === 'remind') { await loadReminders(); renderRemind(); }
+      return;
+    }
+    try {
+      if (S.tab === 'memory') {
+        await loadMemory();
+        S.results = (S.mem || []).map(function(e){
+          var scope = e.scope ? convTitleByKey(e.scope) : '全局';
+          return {
+            tab: 'memory', tag: '记忆',
+            title: kindName(e.kind) + ' · ' + scope + (e.actor && e.actor.name ? ' · ' + e.actor.name : ''),
+            sub: e.text || '',
+            meta: fmtShort(e.ts) + ' · ' + e.id,
+            focus: { key: e.scope || '', id: e.id },
+          };
+        });
+      } else if (S.tab === 'people') {
+        await loadPeople();
+        var plist = peopleShowAll() ? S.people : peopleInScope();
+        S.results = plist.map(function(p){
+          var names = (p.names || []).join(' / ') || ('…' + shortId(p.openid));
+          var facts = (p.facts || []).slice(0, 2).join('；') || p.note || '（没有备注）';
+          return {
+            tab: 'people', tag: '人物',
+            title: names + ' · ' + shortId(p.openid),
+            sub: facts,
+            meta: '说过 ' + (p.count || 0) + ' 句 · 在 ' + ((p.groups || []).length) + ' 个群出现过',
+            focus: { openid: p.openid },
+          };
+        });
+      } else if (S.tab === 'remind') {
+        await loadReminders();
+        renderRemind();
+        S.results = filteredReminders().map(function(x){
+          return {
+            tab: 'remind', tag: '定时',
+            title: (x.statusLabel || '') + ' · ' + (x.kind === 'send' ? '直接发' : '叫醒'),
+            sub: x.text || '',
+            meta: (x.when || '') + (x.key ? ' · ' + convTitleByKey(x.key) : ''),
+            focus: { key: x.key || '', id: x.id },
+          };
+        });
+      } else {
+        // 对话页
+        var path = API + '/search?q=' + encodeURIComponent(q) + '&limit=120';
+        if (S.searchScope === 'current' && S.cur) path += '&key=' + encodeURIComponent(S.cur);
+        var data = await api(path);
+        S.results = (data.hits || []).map(function(h){
+          return {
+            tab: 'conv', tag: '对话',
+            title: convTitleByKey(h.key) + ' · ' + (h.who || ''),
+            sub: h.text || '',
+            meta: fmtShort(h.ts) + ' · 第 ' + (h.seg || '') + ' 段',
+            focus: { key: h.key, seg: h.seg, line: h.line },
+          };
+        });
+      }
+      renderConvs();
+      $('side-title').textContent = '搜索结果（' + S.results.length + ' 条）';
+    } catch (err) {
+      S.results = null;
+      renderConvs();
+      toast('搜索失败：' + (err && err.message || err), true);
+    }
+  }
+
+  /** 会话 key → 会话对象（找不到返回 null）。 */
+  function convByKey(key){
+    for (var i = 0; i < S.convs.length; i++) if (S.convs[i].key === key) return S.convs[i];
+    return null;
+  }
+  /** 会话 key → 显示名（会话清单里没有的，用 key 尾巴兜底）。 */
+  function convTitleByKey(key){
+    var c = convByKey(key);
+    if (c) return convTitle(c);
+    var k = String(key || '');
+    return k.indexOf('c2c:') === 0 ? '私聊 ' + shortId(k.slice(4)) : '群 ' + shortId(k);
+  }
+
+  /** 左栏搜索结果（四类共用一套渲染，类型用标签区分）。 */
+  function renderResults(box){
+    var list = S.results || [];
+    if (!list.length) {
+      box.innerHTML = '<div class="empty" style="padding:26px 16px">没搜到。</div>';
+      return;
+    }
+    box.innerHTML = list.map(function(r, i){
+      // 点过的那条保留高亮：搜索框不清空、结果不消失，用户可以连着点下一条
+      return '<div class="result' + (i === S.activeResult ? ' sel' : '') + '" data-ri="' + i + '">' +
+        '<div class="t"><span class="rtag">' + esc(r.tag || '') + '</span>' + esc(r.title || '') + '</div>' +
+        '<div class="s">' + esc(r.sub || '') + '</div>' +
+        '<div class="d">' + esc(r.meta || '') + '</div>' +
+      '</div>';
+    }).join('');
+    Array.prototype.forEach.call(box.querySelectorAll('.result[data-ri]'), function(el){
+      el.onclick = function(){ void locateResult(Number(el.getAttribute('data-ri'))); };
+    });
+  }
+
+  /** 滚到右侧某一条并高亮（2.6 秒脉冲，足够看清是哪条）。 */
+  function flashEl(el){
+    if (!el) return;
+    try { el.scrollIntoView({ block: 'center' }); } catch (e) { /* 老浏览器不支持就算了 */ }
+    el.classList.add('flash');
+    setTimeout(function(){ el.classList.remove('flash'); }, 2700);
+  }
+  /** 在右栏按选择器找一条并高亮（找不到就安静地什么都不做）。 */
+  function flashInPanel(sel){
+    var el = null;
+    try { el = $('panel').querySelector(sel); } catch (e) { el = null; }
+    flashEl(el);
+  }
+  /** 只改"当前会话"（不跳 tab）——记忆/定时定位到别的会话时用。 */
+  function setConv(key){
+    S.cur = key;
+    var c = convByKey(key);
+    $('ctitle').textContent = convTitle(c) + (c ? '（' + (c.scene === 'c2c' ? '私聊' : '群聊') + '）' : '');
+    $('csub').textContent = c ? (c.count || 0) + ' 条 · ' + (c.segments || 0) + ' 段' : '';
+    renderConvs();
+  }
+
+  /**
+   * 点左栏搜索结果 → 定位到右侧对应项。
+   *
+   * 和"点对话搜索结果"同一套体验：**先清掉搜索**（左栏回到会话列表），
+   * 再跳到对应会话/面板，最后把那条高亮出来。
+   * 全局搜索命中别的会话时，`setConv` 会先把当前会话切过去——
+   * 这就是用户说的"定位到对应会话的指定位置"。
+   */
+  async function locateResult(i){
+    var r = (S.results || [])[i];
+    if (!r) return;
+    /**
+     * **不自动清空搜索**（用户明确要求）：搜索框、左栏结果都留着，
+     * 点过的这一条加 `.sel` 高亮，方便接着点下一条。清空仍然可以手动做（✕ / Esc）。
+     */
+    S.activeResult = i;
+    renderConvs();
+
+    if (r.tab === 'conv') {
+      // 这里不用 openConv：它会清掉搜索结果。只切"当前会话 + 标题"，左栏保留结果
+      setConv(r.focus.key);
+      S.cursor = null;
+      S.records = [];
+      S.tab = 'conv';
+      activateTab('conv');
+      // 定位到历史页时冻结实时追加（loadMessages 里处理），避免 10 秒后跳到底部
+      await loadMessages({ seg: r.focus.seg, around: r.focus.line, limit: 80, highlight: r.focus.line });
+      startLive();
+      return;
+    }
+
+    if (r.tab === 'memory') {
+      var mkey = r.focus.key || S.cur;
+      if (mkey && mkey !== S.cur) setConv(mkey);
+      // 没有 scope 的记忆是"全局记忆"，必须开「全部会话」才在列表里
+      S.memAll = !r.focus.key;
+      setTab('memory');
+      await loadMemory();
+      flashInPanel('[data-id="' + attrEsc(r.focus.id) + '"]');
+      return;
+    }
+
+    if (r.tab === 'people') {
+      // 人物是全局档案：定位时临时显示全部，否则不在当前会话的人根本不在列表里
+      S.peopleAll = true;
+      setTab('people');
+      await loadPeople();
+      flashInPanel('[data-openid="' + attrEsc(r.focus.openid) + '"]');
+      return;
+    }
+
+    if (r.tab === 'remind') {
+      if (r.focus.key && r.focus.key !== S.cur) setConv(r.focus.key);
+      setTab('remind');
+      await loadReminders();
+      renderRemind();
+      flashInPanel('.remrow[data-id="' + attrEsc(r.focus.id) + '"]');
+    }
+  }
+
+  /** 放进 `[attr="…"]` 选择器前的转义（id / openid 本来就只有字母数字，保险起见）。 */
+  function attrEsc(v){
+    return String(v ?? '').replace(/["\\]/g, '\\$&');
+  }
+
+  // ---------------- 标签与面板 ----------------
+  /** 搜索框占位符跟着当前 tab 变，一眼看出搜的是哪一类。 */
+  function updatePlaceholder(){
+    var ph = { conv: '搜对话…', memory: '搜记忆…', people: '搜人物…', remind: '搜定时…' }[S.tab] || '搜…';
+    $('q').setAttribute('placeholder', ph);
+  }
+  /** 范围按钮高亮当前选中的（搜当前会话 / 搜全局）。 */
+  function updateScopeButtons(){
+    Array.prototype.forEach.call(document.querySelectorAll('.sbtn'), function(b){
+      b.className = 'sbtn' + (b.getAttribute('data-scope') === S.searchScope ? ' on' : '');
+    });
+  }
+  /**
+   * 范围按钮：**所有页都有**（当前会话 / 全局）。
+   * 没有选中会话时「搜当前会话」不可用，但按钮保留——用户能看到"还有这个选项"。
+   */
+  function updateScopeState(){
+    $('scope').className = 'scope';
+    Array.prototype.forEach.call(document.querySelectorAll('.sbtn'), function(b){
+      if (b.getAttribute('data-scope') === 'current') b.disabled = !S.cur;
+    });
+    updateScopeButtons();
+  }
+
+  /** 只切 tab 的视觉（按钮高亮 + 左右面板显隐），不加载数据。 */
+  function activateTab(tab){
+    Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function(b){
+      b.className = b.getAttribute('data-tab') === tab ? 'on' : '';
+    });
+    // 「99 条 · 第 1/1 段」是消息计数，只有对话页有意义；切到记忆/人物/定时页就藏掉，
+    // 免得在「人物」页看着像"这些人属于一条消息"。会话名（ctitle）保留，作为"当前看哪个会话"的上下文
+    $('csub').style.display = (tab === 'conv') ? '' : 'none';
+    $('feed').style.display = tab === 'conv' ? '' : 'none';
+    $('panel').style.display = tab === 'conv' ? 'none' : '';
+    updatePlaceholder();
+    updateScopeState();
+  }
+
+  /** 切 tab（视觉 + 按当前搜索词加载对应数据）。 */
+  function switchTab(tab){
+    S.tab = tab;
+    activateTab(tab);
+    if (tab === 'conv') {
+      /**
+       * 带搜索词切回对话页**一律重跑**：`S.results` 里可能还是上一个 tab（记忆/人物/定时）
+       * 的结果，不重跑就会把别的类型的结果留在对话页左栏。
+       */
+      if (S.query) void doSearch(S.query);
+      else { S.results = null; renderConvs(); }
+      renderFeed();
+      return;
+    }
+    // 离开对话页：左栏回到普通会话列表，搜索结果只活在当前页
+    S.results = null;
+    // 手动点 tab = 回到常规视图；定位走的是 setTab（不走这里），所以不会被重置
+    S.peopleAll = false;
+    renderConvs();
+    if (S.query) {
+      // 搜索词还在：按当前页重新出结果（左栏 + 右栏）
+      void doSearch(S.query);
+    } else if (tab === 'memory') {
+      void loadMemory();
+    } else if (tab === 'people') {
+      void loadPeople();
+    } else if (tab === 'summary') {
+      void loadSummary();
+    } else {
+      loadReminders().then(renderRemind);   // 定时：拉完再画，避免闪一下空列表
+    }
+  }
+
+  /** 只设 tab 状态（定位时用，数据由调用方自己 await 加载）。 */
+  function setTab(tab){
+    S.tab = tab;
+    activateTab(tab);
+  }
+
+  // ---------------- 摘要 ----------------
+  /**
+   * 摘要页：看当前版本 + 改 + 翻历史。
+   *
+   * 为什么要有历史：摘要**每轮都进上下文**，写错一句就影响后面所有对话，
+   * 而自动生成的摘要是会过时的（"以后不在 QQ 聊了"这种结论，后来早就不成立了）。
+   * 所以旧版一律不删，能回看、能一键恢复。
+   */
+  function fmtSpan(from, cursor){
+    if (!cursor) return '范围未知';
+    return (from ? fmtTime(from) : '最开始') + ' → ' + fmtTime(cursor);
+  }
+  async function loadSummary(){
+    if (!S.cur) { $('panel').innerHTML = '<div class="empty">先选一个会话</div>'; return; }
+    $('panel').innerHTML = '<div class="empty">读取摘要…</div>';
+    try {
+      var r = await fetch(API + '/summary?key=' + encodeURIComponent(S.cur));
+      var d = await r.json();
+      if (!d.ok) { $('panel').innerHTML = '<div class="empty">' + esc(d.note || '读不到摘要') + '</div>'; return; }
+      S.summary = d;
+      renderSummary();
+    } catch (e) {
+      $('panel').innerHTML = '<div class="empty">读取失败：' + esc(String(e && e.message || e)) + '</div>';
+    }
+  }
+  /**
+   * 摘要页：**分三段**（当前摘要 / 旧卷 / 历史版本）。
+   *
+   * 用户反馈（2026-11-02）："各种版各种卷看着好乱"。
+   * 以前的毛病是三类内容平铺、样式一样、按钮一排——看不出哪条是模型正在用的。
+   * 现在：当前摘要单独一张高亮卡（在编辑框里改），旧卷和历史各自成段、默认折叠，
+   * 每张卡上写清它是什么、覆盖哪段时间、模型能不能看到。
+   */
+  function renderSummary(){
+    var d = S.summary || {};
+    var cur = d.current;
+    var vols = d.volumes || [];
+    var hist = d.history || [];
+    var h = '';
+
+    function p2(n){ return (n < 10 ? '0' : '') + n; }
+    function clockAt(ts){
+      if (!ts) return '';
+      var dt = new Date(Number(ts));
+      return p2(dt.getMonth() + 1) + '-' + p2(dt.getDate()) + ' ' + p2(dt.getHours()) + ':' + p2(dt.getMinutes());
+    }
+
+    // ===== 〇、进度（距上次摘要还差多少） =====
+    /**
+     * 用户要能看见"还要聊多少轮/多少条才会摘要"，而不是只看到一句"聊够轮数会自动生成"。
+     * 计数**按会话独立**（每个群、每个私聊各算各的），所以放在这个会话的摘要页顶部。
+     */
+    var p = d.progress;
+    if (p) {
+      var pct = function (now, all) {
+        if (!all) return '';
+        var r = Math.max(0, Math.min(1, now / all));
+        return '<div style="height:4px;border-radius:2px;background:var(--line);margin:6px 0 8px">' +
+          '<div style="height:4px;border-radius:2px;background:var(--accent,#4a9);width:' + Math.round(r * 100) + '%"></div></div>';
+      };
+      h += '<div class="sec"><span class="h">进度</span><span class="n">这个会话距上次摘要还差多少（每个群 / 私聊各算各的）</span></div>';
+      h += '<div class="card">';
+      if (p.everyTurns > 0) {
+        h += '<div class="meta">轮数 <b>' + p.sinceTurns + '</b> / ' + p.everyTurns +
+             (p.sinceTurns >= p.everyTurns ? '　<span class="tag warn">已到触发点</span>' : '') + '</div>';
+        h += pct(p.sinceTurns, p.everyTurns);
+      } else {
+        h += '<div class="meta">轮数：不按轮数触发（everyTurns = 0）</div>';
+      }
+      if (p.everyMessages > 0) {
+        h += '<div class="meta">消息 <b>' + (p.moreMessages ? p.everyMessages + '+' : p.sinceMessages) + '</b> / ' + p.everyMessages +
+             (p.moreMessages || p.sinceMessages >= p.everyMessages ? '　<span class="tag warn">已到触发点</span>' : '') + '</div>';
+        h += pct(p.moreMessages ? p.everyMessages : p.sinceMessages, p.everyMessages);
+      } else {
+        h += '<div class="meta">消息：不按条数触发（everyMessages = 0）</div>';
+      }
+      h += '<div class="meta">' + (p.lastAt
+        ? '上次摘要 / 上次清空计数：' + esc(clockAt(p.lastAt))
+        : '这个会话还没摘要过') + '</div>';
+      if (p.byMessages) {
+        h += '<div class="hint">每次摘要固定压 <b>' + (p.batch || p.everyMessages) + '</b> 条：' +
+             '从上次压到的位置往后取，压过的不会再取、没压过的不会漏（换会话也一样）。</div>';
+      } else if (p.batch) {
+        h += '<div class="hint">每次最多压 ' + p.batch + ' 条（「统一按对话条数压缩」关着，按上限切）。</div>';
+      }
+      h += '<div class="acts"><button class="btn" data-sum="resetProgress">清空计数</button></div>';
+      h += '<div class="hint">清空只是把「攒了多少」归零，从下一轮 / 下一条重新数；' +
+           '不会删消息，也不会让这些消息漏出摘要（游标没动，下次照样压进去）。</div>';
+      h += '</div>';
+    }
+
+    // ===== 一、当前摘要 =====
+    h += '<div class="sec"><span class="h">当前摘要</span><span class="n">模型每轮都会看到这条</span></div>';
+    if (!cur) {
+      h += '<div class="card"><div class="meta">' + esc(d.note || '还没有摘要（聊够轮数会自动生成）') + '</div></div>';
+    } else {
+      var cls = 'card main' + (cur.deprecated ? ' dep' : '');
+      var tags = [];
+      tags.push('<span class="tag">' + (cur.by === 'manual' ? '手动编辑' : '自动生成') + '</span>');
+      tags.push('<span class="tag">' + cur.chars + '/' + cur.maxChars + ' 字</span>');
+      if (cur.deprecated) tags.push('<span class="tag warn">已废弃·模型看不到</span>');
+      h += '<div class="' + cls + '">';
+      h += '<div class="meta">' + tags.join(' ') + '</div>';
+      h += '<div class="meta">覆盖 ' + esc(clockAt(cur.from) || '最开始') + ' → ' + esc(clockAt(cur.cursor));
+      if (cur.at) h += '　·　更新于 ' + esc(clockAt(cur.at));
+      if (cur.reason) h += '　·　' + esc(cur.reason);
+      h += '</div>';
+      h += '<textarea id="sumedit" rows="12" style="width:100%;font:inherit;line-height:1.6;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:inherit;resize:vertical">' + esc(cur.text) + '</textarea>';
+      h += '<div class="acts">';
+      h += '<button class="btn primary" data-sum="save">保存修改</button>';
+      h += '<button class="btn" data-sum="reset">放弃修改</button>';
+      h += cur.deprecated
+        ? '<button class="btn primary" data-sum="undeprecate">恢复使用</button>'
+        : '<button class="btn" data-sum="deprecate">废弃</button>';
+      h += '<button class="btn" data-sum="seal">封成旧卷</button>';
+      h += '<button class="btn danger" data-sum="clear">删除</button>';
+      h += '</div>';
+      h += '<div class="hint">改之前那版会自动进「历史版本」，随时能换回来。' +
+           '「废弃」= 模型看不到也搜不到，只留档；「封成旧卷」= 收进旧卷（仍可查），当前摘要重新开始。</div>';
+      h += '</div>';
+    }
+
+    // ===== 二、旧卷 =====
+    if (vols.length) {
+      h += '<div class="sec"><span class="h">旧卷</span>' +
+           '<span class="n">' + vols.length + ' 卷，不进上下文（模型用 qq_lookup 按关键词查）</span></div>';
+      var open = S.sumOldOpen;
+      var showN = open ? vols.length : Math.min(2, vols.length);
+      h += vols.slice(0, showN).map(function(v){
+        var dep = v.deprecated;
+        return '<div class="card' + (dep ? ' dep' : '') + '">' +
+          '<div class="meta"><span class="tag">卷 ' + v.idx + '</span>' +
+          (dep ? ' <span class="tag warn">已废弃·模型也查不到</span>' : '') +
+          ' ' + esc(clockAt(v.at)) + '　·　覆盖 ' + esc(clockAt(v.from) || '最开始') + ' → ' + esc(clockAt(v.cursor)) +
+          '　·　' + v.chars + ' 字</div>' +
+          '<pre class="body' + (open ? '' : ' clip') + '">' + esc(v.text) + '</pre>' +
+          '<div class="acts"><button class="btn" data-sum="deprecateVol" data-idx="' + v.idx + '" data-on="' + (dep ? '0' : '1') + '">' +
+          (dep ? '恢复这一卷' : '废弃这一卷') + '</button></div></div>';
+      }).join('');
+      if (vols.length > 2) {
+        h += '<div class="bar"><button class="btn" data-sum="toggleOld">' +
+          (open ? '收起（只看最近 2 卷）' : '展开全部 ' + vols.length + ' 卷') + '</button></div>';
+      }
+    }
+
+    // ===== 三、历史版本 =====
+    if (hist.length) {
+      var open2 = S.sumOldOpen;
+      var showH = open2 ? hist.length : Math.min(3, hist.length);
+      h += '<div class="sec"><span class="h">历史版本</span>' +
+           '<span class="n">' + hist.length + ' 版，每次覆盖前自动存的，不会删</span></div>';
+      h += hist.slice(0, showH).map(function(x, i){
+        var by = x.by === 'manual' ? ' <span class="tag">手动</span>' : '';
+        return '<div class="card" style="opacity:.92">' +
+          '<div class="meta"><span class="tag">第 ' + (hist.length - i) + ' 版</span>' + by +
+          ' ' + esc(clockAt(x.ts)) + '　·　覆盖 ' + esc(clockAt(x.from) || '最开始') + ' → ' + esc(clockAt(x.cursor)) +
+          (x.reason ? '　·　' + esc(x.reason) : '') + '</div>' +
+          '<pre class="body clip">' + esc(x.text) + '</pre>' +
+          '<div class="acts"><button class="btn" data-sum="revive" data-ts="' + x.ts + '">恢复这一版</button></div>' +
+          '</div>';
+      }).join('');
+      if (hist.length > 3) {
+        h += '<div class="bar"><button class="btn" data-sum="toggleOld">' +
+          (open2 ? '收起（只看最近 3 版）' : '展开全部 ' + hist.length + ' 版') + '</button></div>';
+      }
+    }
+
+    $('panel').innerHTML = h;
+    /**
+     * 绑定：**把函数赋给 onclick**。
+     * 页面脚本在 IIFE 里，函数不是全局的，内联 onclick 会静默失效。
+     */
+    var box = $('panel');
+    var acts = box.querySelectorAll('[data-sum]');
+    for (var ai = 0; ai < acts.length; ai++) {
+      (function(btn){
+        var kind = btn.getAttribute('data-sum');
+        btn.onclick = function(){
+          if (kind === 'resetProgress') return postSummary({ action: 'resetProgress', key: S.cur });
+          if (kind === 'save') return saveSummary();
+          if (kind === 'reset') return loadSummary();
+          if (kind === 'clear') return deleteSummary();
+          if (kind === 'revive') return reviveSummary(Number(btn.getAttribute('data-ts')));
+          if (kind === 'seal') return postSummary({ action: 'seal', key: S.cur });
+          if (kind === 'deprecate') return postSummary({ action: 'deprecate', key: S.cur, on: true });
+          if (kind === 'undeprecate') return postSummary({ action: 'deprecate', key: S.cur, on: false });
+          if (kind === 'toggleOld') { S.sumOldOpen = !S.sumOldOpen; return renderSummary(); }
+          if (kind === 'deprecateVol') {
+            var idx = Number(btn.getAttribute('data-idx'));
+            var on = btn.getAttribute('data-on') === '1';
+            return postSummary({ action: 'deprecateVolume', key: S.cur, idx: idx, on: on });
+          }
+        };
+      })(acts[ai]);
+    }
+  }
+
+  async function postSummary(body){
+    try {
+      var r = await fetch(API + '/summary', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      var d = await r.json();
+      toast(d.note || (d.ok ? '完成' : '失败'));
+      if (d.ok) await loadSummary();
+    } catch (e) {
+      toast('失败：' + String(e && e.message || e));
+    }
+  }
+  function saveSummary(){
+    var el = $('sumedit');
+    if (!el) return;
+    if (!el.value.trim()) { toast('摘要不能为空（要清空请用「清空当前摘要」）'); return; }
+    void postSummary({ action: 'save', key: S.cur, text: el.value });
+  }
+  function deleteSummary(){
+    if (!confirm('清空当前摘要？旧版本仍会保留在历史里。')) return;
+    void postSummary({ action: 'delete', key: S.cur });
+  }
+  function reviveSummary(ts){
+    void postSummary({ action: 'revive', key: S.cur, ts: ts });
+  }
+
+  // ---------------- 记忆 ----------------
+  /** 记忆面板当前是不是"全部会话"视图：搜索时跟范围按钮走，平时看勾选。 */
+  function memoryShowAll(){
+    if (S.query) return S.searchScope === 'global' || !S.cur;
+    return S.memAll;
+  }
+  async function loadMemory(){
+    var showAll = memoryShowAll();
+    if (!S.cur && !showAll) return;
+    var path = API + '/memory?limit=300&scope=' + encodeURIComponent(showAll ? '' : S.cur);
+    if (S.query) path += '&q=' + encodeURIComponent(S.query);
+    try {
+      var data = await api(path);
+      S.mem = data.entries || [];
+      renderMemory(data.total || S.mem.length);
+    } catch (err) { $('panel').innerHTML = '<div class="empty">读记忆失败：' + esc(err.message || err) + '</div>'; }
+  }
+  function renderMemory(total){
+    var showAll = memoryShowAll();
+    var c = S.convs.filter(function(x){ return x.key === S.cur; })[0];
+    var html = '<h3>记忆' + (showAll ? '（全部会话）' : '（' + esc(convTitle(c)) + '）') + '</h3>' +
+      '<div class="hint">每个群的记忆互相独立；人物档案在「人物」页，是全局共享的。改完点保存。</div>' +
+      (S.query ? '<div class="hint">搜索「' + esc(S.query) + '」：' + (S.mem.length) + ' 条命中。</div>' : '') +
+      '<div class="addbox"><div class="row">' +
+        '<select id="mkind"><option value="fact">事实</option><option value="pref">偏好</option><option value="episode">事件</option><option value="persona">自我设定</option><option value="event">流水（插件自动记）</option></select>' +
+        '<label style="font-size:12px;color:var(--muted)"><input type="checkbox" id="mall"' + (showAll ? ' checked' : '') + (S.query ? ' disabled' : '') + '> 显示所有群的记忆</label>' +
+      '</div><textarea id="mtext" placeholder="写一条新的记忆（一句话，400 字以内）"></textarea>' +
+      '<div class="ops"><button class="btn primary" id="madd">添加到本会话</button><span class="tag">' + total + ' 条</span></div></div>';
+    if (!S.mem.length) {
+      html += '<div class="empty" style="padding:24px">这个范围里还没有记忆。</div>';
+    } else {
+      html += S.mem.map(function(e){
+        return '<div class="card" data-id="' + esc(e.id) + '">' +
+          '<div class="top"><b>' + esc(kindName(e.kind)) + '</b><span>' + esc(fmtShort(e.ts)) + '</span>' +
+            (e.actor && e.actor.name ? '<span>· ' + esc(e.actor.name) + '</span>' : '') +
+            (S.memAll && e.scope ? '<span>· ' + esc(e.scope) + '</span>' : '') + '</div>' +
+          '<textarea data-role="text">' + esc(e.text) + '</textarea>' +
+          '<div class="ops"><button class="btn primary" data-act="save">保存</button>' +
+            '<button class="btn danger" data-act="del">删除</button>' +
+            '<span class="spacer"></span><span class="tag">' + esc(e.id) + '</span></div>' +
+        '</div>';
+      }).join('');
+    }
+    var panel = $('panel');
+    panel.innerHTML = html;
+    var mall = $('mall'); if (mall) mall.onchange = function(){ S.memAll = mall.checked; void loadMemory(); };
+    var add = $('madd'); if (add) add.onclick = addMemory;
+    Array.prototype.forEach.call(panel.querySelectorAll('.card'), function(card){
+      var id = card.getAttribute('data-id');
+      var save = card.querySelector('[data-act="save"]');
+      var del = card.querySelector('[data-act="del"]');
+      if (save) save.onclick = function(){ return saveMemory(id, card); };
+      if (del) del.onclick = function(){ return delMemory(id, card); };
+    });
+  }
+  function kindName(k){ return { fact: '事实', pref: '偏好', episode: '事件', persona: '自我设定', event: '流水' }[k] || k; }
+  async function addMemory(){
+    var text = $('mtext').value.trim();
+    if (!text) { toast('先写点内容'); return; }
+    try {
+      await api(API + '/memory', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+        action: 'add', scope: S.memAll ? S.cur : S.cur, kind: $('mkind').value, text: text,
+      }) });
+      toast('已添加'); await loadMemory(); await loadOverview();
+    } catch (err) { toast('添加失败：' + (err && err.message || err), true); }
+  }
+  async function saveMemory(id, card){
+    var text = card.querySelector('[data-role="text"]').value.trim();
+    try {
+      await api(API + '/memory', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'update', id: id, text: text }) });
+      toast('已保存'); await loadMemory();
+    } catch (err) { toast('保存失败：' + (err && err.message || err), true); }
+  }
+  async function delMemory(id, card){
+    if (!confirm('删掉这条记忆？删了之后模型就再也想不起来了。')) return;
+    try {
+      await api(API + '/memory', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'delete', id: id }) });
+      toast('已删除'); await loadMemory(); await loadOverview();
+    } catch (err) { toast('删除失败：' + (err && err.message || err), true); }
+  }
+
+  // ---------------- 人物档案 ----------------
+  /**
+   * 人物面板当前是不是"全部"。
+   *
+   * **搜索词存在时以范围按钮为准**——否则"定位过一个人（S.peopleAll=true）之后再搜当前会话"
+   * 会错误地继续显示全部。没有搜索词时才看定位标记。
+   */
+  function peopleShowAll(){
+    if (S.query) return S.searchScope === 'global' || !S.cur;
+    if (S.peopleAll) return true;
+    return !S.cur;
+  }
+  /** 当前会话里出现过的人（群按 groups 过滤，私聊只看对方）。 */
+  function peopleInScope(){
+    var c = S.convs.filter(function(x){ return x.key === S.cur; })[0];
+    if (!c) return S.people;
+    var tid = c.targetId || '';
+    if (c.scene === 'group') return S.people.filter(function(p){ return (p.groups || []).indexOf(tid) >= 0; });
+    return S.people.filter(function(p){ return p.openid === tid; });
+  }
+  async function loadPeople(){
+    var path = API + '/people' + (S.query ? '?q=' + encodeURIComponent(S.query) : '');
+    try {
+      var data = await api(path);
+      S.people = data.people || [];
+      renderPeople();
+    } catch (err) { $('panel').innerHTML = '<div class="empty">读人物失败：' + esc(err.message || err) + '</div>'; }
+  }
+  function renderPeople(){
+    var html = '<h3>人物档案' + (S.query ? '（搜索：' + esc(S.query) + '）' : '') + '</h3>';
+    // 选中某个会话时，只列这个会话里出现过的人；全局搜索/定位时显示全部
+    var showAll = peopleShowAll();
+    var list = showAll ? S.people : peopleInScope();
+    var curConv = null;
+    for (var i = 0; i < S.convs.length; i++) { if (S.convs[i].key === S.cur) { curConv = S.convs[i]; break; } }
+    if (showAll) {
+      html += '<div class="hint">' +
+        (S.peopleAll && !S.query ? '正在显示 <b>全部人物</b>（刚定位过）。' : '') +
+        '人物档案是 <b>全局共享</b> 的：他在 1 群和 2 群都跟你聊过，你认识这个人；但 1 群具体聊了什么不会带到 2 群。' +
+        (S.cur ? '选中左侧某个群/私聊可只看那一个会话的人。' : '') + '</div>';
+    } else if (curConv) {
+      var tid = curConv.targetId || '';
+      if (curConv.scene === 'group') {
+        html += '<div class="hint">只显示本群 <b>' + esc(shortId(tid)) + '</b> 出现过的成员。人物档案<b>全局共享</b>——他在别的群聊过什么这里不告诉你，但"他是个什么样的人"跨群可见。</div>';
+      } else {
+        html += '<div class="hint">只显示本私聊对象。人物档案<b>全局共享</b>——别的群聊过什么这里不告诉你。</div>';
+      }
+    } else {
+      html += '<div class="hint">人物档案是 <b>全局共享</b> 的：他在 1 群和 2 群都跟你聊过，你认识这个人；但 1 群具体聊了什么不会带到 2 群。选中左侧某个群/私聊可只看那一个会话的人。</div>';
+    }
+    if (!S.people.length) {
+      html += '<div class="empty" style="padding:24px">' + (S.query ? '没有匹配的人物。' : '还没有人物档案。有人说话之后会自动出现。') + '</div>';
+    } else if (!list.length) {
+      html += '<div class="empty" style="padding:24px">这个会话里还没有出现过的人的档案。</div>';
+    } else {
+      html += list.map(function(p){
+        var names = (p.names || []).join(' / ') || ('…' + shortId(p.openid));
+        /**
+         * 群内身份**按群分开列**：同一个人在 1 群是群主、2 群可能只是成员，
+         * 只显示一个会串台。最多列 3 个，其余用「+N」收起来（鼠标悬停看全部）。
+         */
+        var roleChips = (function(){
+          var roles = p.roles || {};
+          var keys = Object.keys(roles);
+          if (!keys.length) {
+            // 旧数据没有群维度：标出来，免得以为这就是当前群的准确身份
+            return p.role ? '<span title="旧数据，没区分是哪个群">' + esc(p.role) + '·旧</span>' : '';
+          }
+          var out = keys.slice(0, 3).map(function(g){
+            return '<span title="' + esc(g) + '">群…' + esc(String(g).slice(-6)) + '·' + esc(roles[g]) + '</span>';
+          }).join('');
+          if (keys.length > 3) out += '<span title="' + esc(keys.slice(3).map(function(g){ return g + '·' + roles[g]; }).join('\n')) + '">+' + (keys.length - 3) + '</span>';
+          return out;
+        })();
+        return '<div class="card" data-openid="' + esc(p.openid) + '">' +
+          '<div class="top"><b>' + esc(names) + '</b>' +
+            roleChips +
+            '<span>· ' + esc(shortId(p.openid)) + '</span>' +
+            '<span>· 说过 ' + (p.count || 0) + ' 句</span>' +
+            '<span>· 在 ' + ((p.groups || []).length) + ' 个群出现过</span></div>' +
+          '<div style="margin-top:6px;font-size:12px;color:var(--muted)">备注（这个人大概是什么样，跨群可见）</div>' +
+          '<textarea data-role="note" placeholder="比如：夜班，喜欢猫，说话很短">' + esc(p.note || '') + '</textarea>' +
+          '<div class="ops"><button class="btn primary" data-act="savenote">保存备注</button><span class="spacer"></span>' +
+            '<button class="btn danger" data-act="delperson">删除人物</button></div>' +
+          '<div style="margin-top:8px">' + ((p.facts || []).map(function(f, i){
+            return '<span class="chip">' + esc(f) + '<button data-act="delfact" data-i="' + i + '" title="删掉">×</button></span>';
+          }).join('') || '<span class="tag">还没有事实</span>') + '</div>' +
+          '<div class="row" style="display:flex;gap:6px;margin-top:6px">' +
+            '<input data-role="fact" placeholder="加一条事实（跨群可见）" style="flex:1;border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:5px 7px;font-size:12.5px">' +
+            '<button class="btn" data-act="addfact">添加</button></div>' +
+        '</div>';
+      }).join('');
+    }
+    var panel = $('panel');
+    panel.innerHTML = html;
+    Array.prototype.forEach.call(panel.querySelectorAll('.card'), function(card){
+      var openid = card.getAttribute('data-openid');
+      var note = card.querySelector('[data-role="note"]');
+      var fact = card.querySelector('[data-role="fact"]');
+      card.querySelector('[data-act="savenote"]').onclick = function(){ return personAct({ action: 'note', openid: openid, note: note.value }); };
+      card.querySelector('[data-act="delperson"]').onclick = function(){
+        if (!confirm('删掉这个人的档案？记忆里的名字还在，但档案（备注/事实）会消失。')) return;
+        return personAct({ action: 'delete', openid: openid });
+      };
+      card.querySelector('[data-act="addfact"]').onclick = function(){
+        if (!fact.value.trim()) return;
+        return personAct({ action: 'addFact', openid: openid, fact: fact.value });
+      };
+      fact.onkeydown = function(ev){ if (ev.key === 'Enter') { ev.preventDefault(); if (fact.value.trim()) void personAct({ action: 'addFact', openid: openid, fact: fact.value }); } };
+      Array.prototype.forEach.call(card.querySelectorAll('[data-act="delfact"]'), function(b){
+        b.onclick = function(){ return personAct({ action: 'removeFact', openid: openid, fact: (S.people.filter(function(x){ return x.openid === openid; })[0].facts || [])[Number(b.getAttribute('data-i'))] }); };
+      });
+    });
+  }
+  async function personAct(payload){
+    try {
+      await api(API + '/people', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+      toast('已保存'); await loadPeople(); await loadOverview();
+    } catch (err) { toast('操作失败：' + (err && err.message || err), true); }
+  }
+
+  // ---------------- 实时刷新 ----------------
+  function startLive(){
+    if (S.live) clearInterval(S.live);
+    S.live = setInterval(function(){
+      // 定位到历史页时冻结：否则最新 120 条一合并，页面高度变了、位置就跳
+      // （用户实测：搜完定位后过几秒自己滑走）
+      if (S.liveFrozen) return;
+      if (document.hidden || S.tab !== 'conv' || !S.cur || S.loading) return;
+      var feed = $('feed');
+      var atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+      var keepTop = feed.scrollTop;
+      api(API + '/messages?key=' + encodeURIComponent(S.cur) + '&limit=120').then(function(data){
+        var list = data.records || [];
+        var known = {};
+        S.records.forEach(function(r){ known[r.id] = 1; });
+        var hasNew = list.some(function(r){ return !known[r.id]; });
+        if (!hasNew) return;
+        S.records = mergeRecords(list);
+        renderFeed();
+        // 不在底部就守住原来的位置：新消息加在下面，不该把人带走
+        if (atBottom) scrollBottom();
+        else feed.scrollTop = keepTop;
+      }).catch(function(){});
+    }, 10000);
+  }
+
+  // ---------------- 事件绑定 ----------------
+  Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function(b){
+    b.onclick = function(){ switchTab(b.getAttribute('data-tab')); };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.sbtn'), function(b){
+    b.onclick = function(){
+      S.searchScope = b.getAttribute('data-scope');
+      updateScopeButtons();
+      // 范围一变，若正在搜就立刻用新范围重跑（当前页是搜索页才有意义）
+      if (S.query) void doSearch(S.query);
+    };
+  });
+  $('sclear').onclick = function(){ $('q').value = ''; void doSearch(''); };
+  $('refresh').onclick = function(){ void loadOverview().then(function(){ if (S.cur) return loadMessages({}); }).catch(function(e){ toast(String(e.message||e), true); }); };
+  var qTimer = null;
+  $('q').oninput = function(){
+    clearTimeout(qTimer);
+    var v = $('q').value.trim();
+    qTimer = setTimeout(function(){ void doSearch(v); }, 280);
+  };
+  $('q').onkeydown = function(ev){
+    if (ev.key === 'Escape') { $('q').value = ''; void doSearch(''); }
+    if (ev.key === 'Enter') { clearTimeout(qTimer); void doSearch($('q').value.trim()); }
+  };
+  document.addEventListener('keydown', function(ev){
+    if (ev.key === '/' && document.activeElement !== $('q') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+      ev.preventDefault(); $('q').focus();
+    }
+  });
+  var booted = false;
+  function boot(){
+    if (booted) return;
+    booted = true;
+    loadOverview().catch(function(err){ toast('初始化失败：' + (err && err.message || err), true); });
+  }
+  document.addEventListener('DOMContentLoaded', boot);
+  // 脚本在 body 末尾：解析完时 DOMContentLoaded 可能已经错过，这里补一次（boot 幂等）
+  if (document.readyState !== 'loading') boot();
+
+  /**
+   * 调试句柄：自动化测试要拿它（页面是 IIFE，外面够不着），
+   * 手动排查时也方便——浏览器控制台里 `__QQ_CONSOLE__.S` 一眼看到当前状态，
+   * `__QQ_CONSOLE__.loadOverview()` 可以手动重载。
+   * **只挂读取与渲染的入口，没有任何能往群里发消息的东西。**
+   */
+  try {
+    window.__QQ_CONSOLE__ = {
+      S: S,
+      boot: boot,
+      openConv: openConv,
+      loadMessages: loadMessages,
+      loadMore: loadMore,
+      loadOverview: loadOverview,
+      loadMemory: loadMemory,
+      loadPeople: loadPeople,
+      loadReminders: loadReminders,
+      renderRemind: renderRemind,
+      switchTab: switchTab,
+      setTab: setTab,
+      setConv: setConv,
+      doSearch: doSearch,
+      locateResult: locateResult,
+      filteredReminders: filteredReminders,
+      setScope: function (s) { S.searchScope = s; updateScopeButtons(); if (S.query) void doSearch(S.query); },
+      clearSearch: function () { $('q').value = ''; void doSearch(''); },
+      updatePlaceholder: updatePlaceholder,
+      updateScopeState: updateScopeState,
+    };
+  } catch (e) { /* 挂不上就算了，不影响页面 */ }
+})();
+</script>
+</body>
+</html>

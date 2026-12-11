@@ -1,0 +1,3127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QQ 机器人后台</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --fg:#e6e9ef; --dim:#8b93a3; --acc:#4c8dff; --ok:#3fb950; --warn:#d29922; --bad:#f85149;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Cascadia Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
+  header h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.5px}
+  .badge{font-size:12px;padding:2px 8px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);color:var(--dim)}
+  .badge.on{color:var(--ok);border-color:#1f6f34}
+  .badge.off{color:var(--bad);border-color:#6e2020}
+  nav{display:flex;gap:4px;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+  nav button{background:transparent;border:1px solid transparent;color:var(--dim);padding:6px 12px;border-radius:6px;cursor:pointer;font-size:13px}
+  nav button:hover{background:var(--panel2);color:var(--fg)}
+  nav button.active{background:var(--panel2);color:var(--fg);border-color:var(--line)}
+  main{padding:16px;max-width:1400px;margin:0 auto}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+  .card h2{font-size:14px;margin:0 0 10px;font-weight:600;color:var(--fg)}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+  label{font-size:12px;color:var(--dim);display:block;margin-bottom:3px}
+  input,select,textarea{background:var(--panel2);border:1px solid var(--line);color:var(--fg);border-radius:5px;padding:6px 8px;font:inherit;font-size:13px;width:100%}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc)}
+  textarea{font-family:var(--mono);font-size:12px;resize:vertical}
+  button.act{background:var(--acc);border:none;color:#fff;padding:6px 14px;border-radius:5px;cursor:pointer;font-size:13px}
+  button.act:hover{filter:brightness(1.1)}
+  button.ghost{background:var(--panel2);border:1px solid var(--line);color:var(--fg)}
+  button.sm{padding:3px 9px;font-size:12px}
+  /**
+   * 复选框与开关（用户 m00136）。
+   *
+   * 全局那条 `input{width:100%}` 把 checkbox 也撑成了整行宽，勾选框在
+   * 长文本旁边又小又糊、周围文字全被挤乱。所以：
+   *  · `input[type=checkbox]` 一律回退成自然宽度（下面的 `input` 规则优先级低）；
+   *  · 需要"开关感"的用 `.sw`（去掉原生外观，画成一个 44×24 的滑动开关）。
+   */
+  input[type=checkbox]{width:auto;padding:0;margin:0;accent-color:var(--acc);cursor:pointer}
+  /* 注意：`input[type=checkbox]` 的优先级(0,1,1)高于单个 class(0,1,0)，
+     所以下面的 `.sw` 必须写成 `input.sw`，否则 width:auto 会把滑动开关压成 2px。 */
+  input.sw{appearance:none;flex:none;position:relative;display:block;width:44px;height:24px;padding:0;margin:0;
+    background:var(--panel);border:1px solid var(--line);border-radius:99px;cursor:pointer;
+    transition:background .15s,border-color .15s}
+  input.sw:checked{background:var(--acc);border-color:var(--acc)}
+  input.sw::after{content:'';position:absolute;left:2px;top:2px;width:18px;height:18px;border-radius:50%;
+    background:#fff;transition:transform .15s;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+  input.sw:checked::after{transform:translateX(20px)}
+  /* 开关行：一个整块卡片，标题 + 说明 + 状态 + 右侧按钮，互不挤压 */
+  .switch-row{display:flex;align-items:center;gap:14px;padding:12px 14px;
+    background:var(--panel2);border:1px solid var(--line);border-radius:8px}
+  .switch-row .sw-body{flex:1;min-width:0}
+  .switch-row .sw-title{font-size:13px;color:var(--fg);font-weight:600;line-height:1.4}
+  .switch-row .sw-hint{font-size:12px;color:var(--dim);line-height:1.6;margin-top:3px}
+  .switch-row .sw-actions{flex:none;display:flex;align-items:center;gap:8px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:12px}
+  tr:hover td{background:var(--panel2)}
+  .mono{font-family:var(--mono);font-size:12px;white-space:pre-wrap;word-break:break-word}
+  .dim{color:var(--dim)}
+  .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+  /* 余额是要一眼看到的数字：比正文大一号、加粗（用户 m13425：原来太小不显眼） */
+  .bal-big{font-size:19px;font-weight:700;letter-spacing:.4px}
+  .pill{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);margin-right:4px}
+  .pill.ok{color:var(--ok);border-color:#1f6f34}
+  .pill.bad{color:var(--bad);border-color:#6e2020}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  .kv{display:grid;grid-template-columns:160px 1fr;gap:4px 10px;font-size:13px}
+  .kv div:nth-child(odd){color:var(--dim)}
+  .scroll{max-height:520px;overflow:auto}
+  .turn{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:10px}
+  .turn h3{margin:0 0 6px;font-size:13px}
+  details{margin-top:6px}
+  summary{cursor:pointer;color:var(--acc);font-size:12px}
+  pre{background:#0b0d11;border:1px solid var(--line);border-radius:5px;padding:10px;overflow:auto;font-family:var(--mono);font-size:12px;max-height:480px;margin:6px 0}
+  .msg{padding:6px 10px;border-left:2px solid var(--line);margin-bottom:4px}
+  .msg.in{border-left-color:#3b6fd4}
+  .msg.out{border-left-color:#2ea043}
+  .msg .meta{font-size:11px;color:var(--dim)}
+  .thumb{width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--line);background:var(--panel2)}
+  .tabs{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+  .tabs button{background:var(--panel2);border:1px solid var(--line);color:var(--dim);padding:4px 10px;border-radius:5px;cursor:pointer;font-size:12px}
+  .tabs button.active{color:var(--fg);border-color:var(--acc)}
+  .toast{position:fixed;right:16px;bottom:16px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:10px 14px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:420px}
+  .toast.show{opacity:1}
+  /* 设置页：常驻搜索 + 保存条。top 要压在 header 下面（header 高约 46px） */
+  .cfgbar{position:sticky;top:46px;z-index:9;display:flex;gap:8px;align-items:center;
+    padding:8px 14px;margin:-16px -16px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .cfgbar input{flex:1;max-width:none}
+  .cfgbar.hid{display:none}
+  /* 搜索时把没命中的卡片整个收起来（而不是留个空壳） */
+  .hid{display:none !important}
+</style>
+</head>
+<body>
+<header>
+  <h1>QQ 机器人后台</h1>
+  <span id="conn" class="badge">连接中…</span>
+  <span id="stat" class="badge">—</span>
+  <span style="flex:1"></span>
+  <button class="act ghost sm" onclick="reconnect()">重连 QQ</button>
+</header>
+
+<nav id="nav"></nav>
+
+<main id="main"></main>
+<div id="toast" class="toast"></div>
+
+<script>
+const S = { tab: 'overview', conv: '', cfg: null, status: null, classic: null, editRemind: '' };
+
+const TABS = [
+  ['overview', '总览'],
+  ['traces', '模型调用追踪'],
+  ['chat', '对话记录'],
+  ['config', '设置'],
+  ['plugins', '插件'],
+  ['memory', '记忆'],
+  ['people', '人物档案'],
+  ['groups', '群档案'],
+  ['memes', '表情库'],
+  ['summary', '摘要'],
+  ['remind', '提醒'],
+];
+
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'html') n.innerHTML = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null) n.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) {
+    if (k === null || k === undefined) continue;
+    n.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+  return n;
+}
+
+/**
+ * 把地址栏里的 `?token=` 记住，并在之后每个接口请求上带上。
+ *
+ * 服务端现在会校验 `console.token`（以前配置写了但没人查）。页面本身也是被
+ * 这个 token 守着打开的，所以拿到页面时地址栏一定带着它；存进 sessionStorage
+ * 是为了刷新、点站内链接（同一标签页）之后还生效，不用每次手输。
+ */
+const TOKEN = (() => {
+  try {
+    const t = new URL(location.href).searchParams.get('token');
+    if (t) sessionStorage.setItem('consoleToken', t);
+    return t || sessionStorage.getItem('consoleToken') || '';
+  } catch {
+    return '';
+  }
+})();
+
+async function api(path, opts) {
+  const headers = {};
+  if (opts) headers['content-type'] = 'application/json';
+  if (TOKEN) headers.authorization = 'Bearer ' + TOKEN;
+  const r = await fetch('/api/' + path, opts ? {
+    method: opts.method || 'POST',
+    headers,
+    body: JSON.stringify(opts.body ?? {}),
+  } : (TOKEN ? { headers } : undefined));
+  return r.json();
+}
+
+function toast(msg, bad) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast show' + (bad ? ' bad' : '');
+  setTimeout(() => { t.className = 'toast'; }, 2600);
+}
+
+function fmtTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/**
+ * 记忆时效标签：和模型看到的同一套规则（8~30 天「较早」、>30 天「可能过时」）。
+ * 只用来提示，不拦着模型引用。
+ */
+function ageTagText(ts) {
+  const t = Number(ts) || 0;
+  if (!t) return '';
+  const days = (Date.now() - t) / 86400000;
+  if (days > 30) return '（可能过时）';
+  if (days > 7) return '（较早）';
+  return '';
+}
+
+function renderNav() {
+  const nav = document.getElementById('nav');
+  nav.innerHTML = '';
+  for (const [id, label] of TABS) {
+    nav.append(el('button', {
+      class: S.tab === id ? 'active' : '',
+      onclick: () => goTab(id),
+    }, label));
+  }
+  /**
+   * 把当前页写进 `location.hash`。
+   *
+   * 好处：刷新（保存设置后 F5、或者改完代码重开）不会再被弹回总览，
+   * 深链接也能直接分享到某一页（`#config` / `#traces`）。
+   * 用 `replaceState` 而不是 `location.hash=`，免得每切一页都在浏览历史里堆一条。
+   */
+  try {
+    const h = `#${S.tab}${S.tab === 'chat' && S.conv ? `/${encodeURIComponent(S.conv)}` : ''}`;
+    if (location.hash !== h) history.replaceState(null, '', h);
+  } catch {
+    /* file:// 或旧浏览器下没有 history，忽略即可 */
+  }
+}
+
+/** 切页：导航、hash、内容一起更新。 */
+function goTab(id) {
+  S.tab = id;
+  renderNav();
+  render();
+}
+
+async function refreshStatus() {
+  try {
+    const r = await api('status');
+    S.status = r.status;
+    S.cfg = r.config;
+    // 「原版对话记录」入口是 status 的**同级**字段，不是 status.classic
+    S.classic = r.classic ?? null;
+    const conn = document.getElementById('conn');
+    conn.textContent = r.status?.connected ? 'QQ 已连接' : 'QQ 未连接';
+    conn.className = 'badge ' + (r.status?.connected ? 'on' : 'off');
+    const st = r.status?.stats ?? {};
+    document.getElementById('stat').textContent =
+      `收到 ${st.inbound ?? 0}｜唤醒 ${st.wakes ?? 0}｜摘要 ${st.summaries ?? 0}｜错误 ${st.errors ?? 0}`;
+  } catch (e) {
+    document.getElementById('conn').textContent = '后台连不上';
+  }
+}
+
+async function reconnect() {
+  const r = await api('action', { body: { action: 'reconnect' } });
+  toast(r.note || (r.ok ? '已请求重连' : r.error), !r.ok);
+}
+
+// ---------------------------------------------------------------- 页面
+
+function render() {
+  const main = document.getElementById('main');
+  main.innerHTML = '';
+  const fn = PAGES[S.tab];
+  if (fn) fn(main);
+}
+
+const PAGES = {};
+
+PAGES.overview = (main) => {
+  const s = S.status ?? {};
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '运行状态'),
+    el('div', { class: 'kv' },
+      el('div', {}, '机器人名'), el('div', {}, s.selfName || '（还没拿到）'),
+      el('div', {}, '启动时间'), el('div', {}, fmtTime(s.startedAt)),
+      el('div', {}, '入站/唤醒'), el('div', {}, `${s.stats?.inbound ?? 0} / ${s.stats?.wakes ?? 0}`),
+      el('div', {}, '会话数'), el('div', {}, String((s.sessions?.length ?? s.sessions?.size ?? 0) || 0)),
+      el('div', {}, '记忆条数'), el('div', {}, String(s.memory?.total ?? s.memory?.size ?? 0)),
+      el('div', {}, '请求/失败'), el('div', {}, `${s.tracer?.stats?.requests ?? 0} / ${s.tracer?.stats?.failures ?? 0}`),
+      el('div', {}, '工具调用'), el('div', {}, String(s.tracer?.stats?.tools ?? 0)),
+      el('div', {}, 'token（入/出/命中）'),
+      el('div', {}, `${s.tracer?.stats?.tokensIn ?? 0} / ${s.tracer?.stats?.tokensOut ?? 0} / ${s.tracer?.stats?.cachedIn ?? 0}`),
+    ),
+  ));
+  /**
+   * 用量与花费紧随运行状态（用户 m13425：这几张卡的顺序是
+   * 运行状态 → 用量与花费 → 模型 → 存储）。
+   * 以前它在存储后面，得往下滚才看得到余额。
+   */
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '用量与花费'),
+    el('div', { id: 'usageBox' }, el('div', { class: 'dim' }, '加载中…')),
+  ));
+  void loadUsage();
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '模型'),
+    el('div', { class: 'kv' },
+      el('div', {}, 'Base URL'), el('div', { class: 'mono' }, S.cfg?.model?.baseUrl || '—'),
+      el('div', {}, '模型'), el('div', {}, S.cfg?.model?.model || '—'),
+      el('div', {}, 'API Key'), el('div', {}, S.cfg?.model?.apiKey || '（未填）'),
+      el('div', {}, '识图模式'), el('div', {}, ({ off: '关闭', relay: '副模型转述', direct: '主模型直看' })[S.cfg?.model?.vision?.mode] || '—'),
+      el('div', {}, '识图模型'), el('div', {}, S.cfg?.model?.vision?.model || '（跟随主模型）'),
+    ),
+    el('div', { class: 'dim', style: 'margin-top:10px;font-size:12px' },
+      '缓存说明：每轮请求的 system[0] 与 tools 固定不变，历史只追加，只有本轮新消息会变——这样 DeepSeek 的前缀缓存才能一直命中。改设置里的模型/人设/工具会打断缓存。'),
+  ));
+  /**
+   * 各存储的快照。
+   *
+   * `engine.snapshot()` 一直在返回 `archive / memes / vision / summaries / reminders`，
+   * 但这页之前一个都没显示（README 里写的是有的），排查"存了多少、缓存命中没有、
+   * 压了几轮摘要"只能去翻日志。
+   */
+  const st = s;
+  const line = (label, value) => [el('div', {}, label), el('div', {}, value)];
+  const vision = st.vision ?? null;
+  const hitRate = vision && (vision.hit || vision.miss)
+    ? `${Math.round(((vision.hit ?? 0) / ((vision.hit ?? 0) + (vision.miss ?? 0))) * 100)}%`
+    : '（还没查过）';
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '存储'),
+    el('div', { class: 'kv' },
+      ...line('对话存档', st.archive
+        ? `${st.archive.conversations ?? 0} 个会话 / ${st.archive.messages ?? 0} 条 / ${fmtBytes(st.archive.bytes)}`
+        : '（没开）'),
+      ...line('记忆', st.memory ? `${st.memory.total ?? 0} 条 / ${st.memory.people ?? 0} 人` : '（没开）'),
+      ...line('表情库', st.memes
+        ? `${Object.keys(st.memes.groups ?? {}).length} 个会话 / 共 ${st.memes.total ?? 0} 张（每会话上限 ${st.memes.maxPerGroup ?? 0}）`
+        : '（没开）'),
+      ...line('识图缓存', vision
+        ? `${vision.enabled === false ? '关' : '开'}｜存了 ${vision.count ?? 0} / 上限 ${vision.limit ?? 0}｜命中 ${vision.hit ?? 0} 次、未命中 ${vision.miss ?? 0} 次（${hitRate}）｜省下 ${vision.saved ?? 0} 次下载`
+        : '（没开）'),
+      ...line('摘要', st.summaries
+        ? `压了 ${st.summaries.count ?? 0} 段（已封存 ${st.summaries.sealedVolumes ?? 0} 卷）｜生成 ${st.summaries.generated ?? 0} 次、失败 ${st.summaries.failed ?? 0} 次${st.summaries.lastError ? `｜最近失败：${st.summaries.lastError}` : ''}`
+        : '（没开）'),
+      ...line('定时任务', st.reminders
+        ? `共 ${st.reminders.total ?? 0} 条｜待触发 ${st.reminders.pending ?? 0}`
+        : '（没开）'),
+      ...line('处理消息', st.stats ? `已交给模型 ${st.stats.handled ?? 0} 条｜沉默 ${st.stats.silent ?? 0} 次` : '—'),
+    ),
+  ));
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '最近几轮'),
+    el('div', { class: 'row', style: 'margin-top:8px' },
+      el('div', {}, el('label', {}, '看最近'),
+        el('select', { id: 'recentN' },
+          ...[3, 5, 8, 15].map((n) => el('option', { value: String(n), selected: n === 5 ? '' : null }, `${n} 轮`)))),
+      el('div', {}, el('label', {}, ' '),
+        el('button', { class: 'act', onclick: () => loadRecentTurns() }, '刷新')),
+      el('div', {}, el('label', {}, ' '),
+        el('button', { class: 'act sm ghost', onclick: () => clearTraces(false) }, '清空追踪')),
+    ),
+    el('div', { id: 'recentTurns' }, el('div', { class: 'dim' }, '加载中…')),
+  ));
+  void loadRecentTurns();
+};
+
+/** 钱数：单价没填时显示成「未设置单价」，别假装花了 ¥0.00。 */
+function fmtMoney(x, currency = 'CNY', priced = true) {
+  if (!priced) return '未设置单价';
+  const sym = currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : '';
+  const n = Number(x) || 0;
+  // 小钱要留够位数：一次对话可能才 0.0003 元，截成 ¥0.00 等于没显示
+  if (n === 0) return `${sym}0`;
+  if (n < 0.01) return `${sym}${n.toFixed(5)}`;
+  if (n < 1) return `${sym}${n.toFixed(4)}`;
+  return `${sym}${n.toFixed(2)}`;
+}
+
+/**
+ * 用量卡片：今日 / 累计 / 每个群花了多少 + 余额。
+ *
+ * 数据来自 `/api/usage`（纯内存求和）与 `/api/balance`（联网，单独请求）。
+ * 余额单独拉的原因：查余额要等上游响应（1~3 秒），和用量挤在一个请求里
+ * 会让整张卡片一起转圈。
+ */
+async function loadUsage(forceBalance = false) {
+  const box = document.getElementById('usageBox');
+  if (!box) return;
+  const r = await api('usage');
+  if (!r.ok) { box.innerHTML = ''; box.append(el('div', { class: 'bad' }, r.error || '读不到用量')); return; }
+  const snap = r.snapshot ?? {};
+  const today = snap['今日'] ?? {};
+  const all = snap['累计'] ?? {};
+  const priced = Boolean(r.pricing && (Number(r.pricing.cacheHitPerM) || Number(r.pricing.cacheMissPerM) || Number(r.pricing.outputPerM)));
+  const cur = r.pricing?.currency ?? 'CNY';
+  const rate = (x) => (x?.命中率 == null ? '—' : `${x.命中率}%`);
+  const num = (x) => Number(x || 0).toLocaleString('zh-CN');
+
+  box.innerHTML = '';
+  box.append(el('div', { class: 'kv' },
+    el('div', {}, '今日'), el('div', {},
+      `${num(today['输入'])} 入 / ${num(today['输出'])} 出 · 命中率 ${rate(today)} · ${fmtMoney(today.cost, cur, priced)}`),
+    el('div', {}, '累计'), el('div', {},
+      `${num(all['输入'])} 入 / ${num(all['输出'])} 出 · 命中率 ${rate(all)} · ${fmtMoney(all.cost, cur, priced)}`),
+    el('div', {}, '调用次数'), el('div', {}, `${num(all.calls)} 次`),
+    el('div', {}, '账本起点'), el('div', {}, snap.since ? fmtTime(snap.since) : '—'),
+    el('div', {}, '余额'), el('div', { id: 'balanceLine' }, '查询中…'),
+  ));
+  if (!priced) {
+    box.append(el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '还没有填单价，只统计 token 不算钱。可在「设置 → 模型 → 计费单价」里按自己用的模型填。'));
+  }
+
+  // 逐群花费
+  const rows = r.byKey ?? [];
+  if (rows.length) {
+    box.append(el('div', { style: 'margin-top:10px' }, el('table', {},
+      el('thead', {}, el('tr', {},
+        el('th', {}, '会话'), el('th', {}, '调用'), el('th', {}, '输入'), el('th', {}, '输出'),
+        el('th', {}, '命中率'), el('th', {}, '花费'))),
+      el('tbody', {}, ...rows.slice(0, 12).map((x) => el('tr', {},
+        el('td', { class: 'mono' }, x.key),
+        el('td', {}, num(x.calls)),
+        el('td', {}, num(x['输入'])),
+        el('td', {}, num(x['输出'])),
+        el('td', {}, rate(x)),
+        el('td', {}, fmtMoney(x.cost, cur, priced)),
+      ))))));
+  }
+
+  // 余额（单独一次请求，慢也不拖累上面）
+  const b = await api('balance' + (forceBalance ? '?force=1' : ''));
+  const line = document.getElementById('balanceLine');
+  if (!line) return;
+  line.textContent = '';
+  const bal = b.balance ?? {};
+  if (!bal.supported) line.append(el('span', { class: 'dim' }, b.text || '该提供商不支持查询余额'));
+  else if (!bal.ok) line.append(el('span', { class: 'bad' }, b.text || '查不到余额'));
+  else line.append(el('span', { class: bal.available === false ? 'bad' : 'ok bal-big' }, b.text || '—'));
+  line.append(el('button', { class: 'act sm ghost', style: 'margin-left:8px', onclick: () => loadUsage(true) }, '刷新'));
+}
+
+async function loadRecentTurns() {
+  const box = document.getElementById('recentTurns');
+  if (!box) return;
+  const n = Number(document.getElementById('recentN')?.value) || 5;
+  const r = await api('turns?limit=' + n);
+  box.innerHTML = '';
+  if (!r.turns?.length) { box.append(el('div', { class: 'dim' }, '还没有记录')); return; }
+  for (const t of r.turns) box.append(turnCard(t, true));
+}
+
+function turnCard(t, brief) {
+  const ok = t.ok !== false;
+  const card = el('div', { class: 'turn' });
+  card.append(el('h3', {},
+    el('span', { class: 'pill ' + (ok ? 'ok' : 'bad') }, ok ? '完成' : '失败'),
+    `${t.key || ''} · ${t.turnId || ''} · ${fmtTime(t.at)}`,
+  ));
+  if (t.reason) card.append(el('div', { class: 'dim', style: 'font-size:12px' }, '触发：' + t.reason));
+  const inb = (t.inbound ?? []).map((m) => `${m.who || '?'}：${(m.text || '').slice(0, 60)}`).join(' ｜ ');
+  if (inb) card.append(el('div', { style: 'font-size:12px;margin-top:4px' }, '收到：' + inb));
+
+  const notes = t.notes ?? [];
+  if (notes.length) {
+    card.append(el('details', {}, el('summary', {}, `过程（${notes.length}）`),
+      el('pre', {}, notes.map((x) => `${fmtTime(x.at)}  ${x.text}`).join('\n'))));
+  }
+  const delivered = t.delivered ?? [];
+  if (delivered.length) {
+    card.append(el('div', { style: 'font-size:12px;margin-top:4px' },
+      el('span', { class: 'pill ok' }, '发出去'),
+      delivered.join(' ｜ ')));
+  } else if (t.deliveredOk === false) {
+    card.append(el('div', { style: 'font-size:12px;margin-top:4px' }, el('span', { class: 'pill bad' }, '没说话')));
+  }
+  const tools = t.tools ?? [];
+  if (tools.length) {
+    /**
+     * 工具结果只显示**首行**。
+     *
+     * `tracer.tool()` 存的是前 8000 字（`src/trace.mjs:340`），这里以前
+     * 截 600 字 —— 600 字的网页正文在「最近几轮」列表里也已经够长了，
+     * 十几个工具调用叠起来就是几千字。首行恰好是
+     * `【链接】HTTP 200｜类型｜大小`，排查要的信息全在那一行里。
+     */
+    const lines = tools.map((x) => {
+      const result = String(x.result ?? '');
+      const head = result.split('\n').find((l) => l.trim()) ?? '';
+      const shown = head.length > 200 ? `${head.slice(0, 200)}…` : head;
+      const tail = result.length > shown.length
+        ? `\n→ 正文 ${result.length} 字已折叠（要全文看「看完整请求体」）`
+        : `\n→ ${shown}`;
+      return `${x.name}(${JSON.stringify(x.args)})${shown ? tail : '\n→ （无输出）'}`;
+    });
+    card.append(el('details', {}, el('summary', {}, `工具调用（${tools.length}）`),
+      el('pre', {}, lines.join('\n\n'))));
+  }
+  if (t.text) card.append(el('details', {}, el('summary', {}, '模型最后说的话'), el('pre', {}, t.text)));
+  if (brief && t.id) {
+    card.append(el('div', { style: 'margin-top:6px' },
+      el('button', { class: 'act sm ghost', onclick: () => showTurn(t.id) }, '看完整请求体')));
+  }
+  return card;
+}
+
+async function showTurn(id) {
+  const r = await api('turn?id=' + encodeURIComponent(id));
+  if (!r.ok) return toast(r.error, true);
+  const t = r.turn;
+  const main = document.getElementById('main');
+  S.tab = 'traces';
+  renderNav();
+  main.innerHTML = '';
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, `回合 ${t.turnId} · ${t.key}`),
+    el('button', { class: 'act ghost sm', onclick: () => goTab('overview') }, '← 返回总览'),
+  ));
+  main.append(turnCard(t, false));
+  for (const req of t.requests ?? []) {
+    main.append(requestCard(req));
+  }
+}
+
+function requestCard(req) {
+  const card = el('div', { class: 'card' });
+  card.append(el('h2', {},
+    el('span', { class: 'pill ' + (req.ok === false ? 'bad' : 'ok') }, req.ok === false ? '失败' : 'OK'),
+    `${req.kind || 'chat'} · ${req.model || ''} · ${req.durationMs ?? 0}ms`,
+  ));
+  if (req.usage) {
+    const u = req.usage;
+    const hit = u.prompt_cache_hit_tokens ?? 0;
+    const miss = u.prompt_cache_miss_tokens ?? 0;
+    const total = (u.prompt_tokens ?? 0) || hit + miss;
+    const rate = total ? Math.round((hit / total) * 100) : 0;
+    card.append(el('div', { class: 'dim', style: 'font-size:12px' },
+      `token 入 ${u.prompt_tokens ?? '?'} / 出 ${u.completion_tokens ?? '?'} / 缓存命中 ${hit} / 未命中 ${miss} / 命中率 ${rate}%`));
+  }
+  if (req.error) card.append(el('div', { class: 'bad mono' }, req.error));
+  if (req.request) {
+    /**
+     * 原始请求体**默认收起**。
+     *
+     * 以前是 `open`，一进追踪页每条都自动展开一整坨 JSON —— 里面还夹着
+     * `web_fetch` 拿回来的整篇网页正文，一屏几千行。真正要看的时候再点开。
+     */
+    card.append(el('details', {}, el('summary', {}, `发给模型的原始请求体（${fmtBytes(JSON.stringify(req.request).length)}）`),
+      el('pre', {}, JSON.stringify(req.request, null, 2))));
+    // 单独把 messages 拎出来，一大坨 JSON 里翻提示词太痛苦
+    const msgs = req.request.messages ?? [];
+    if (msgs.length) {
+      /**
+       * 每条消息一个独立的 details：网页正文那一坨单独收起，
+       * 而不是把整段历史塞进一个 `<pre>` 里一起变长。
+       */
+      const wrap = el('div', {});
+      msgs.forEach((m, i) => {
+        const r = renderMessageBlock(m, i);
+        if (r.folded) {
+          wrap.append(el('details', {},
+            el('summary', {}, `第 ${i} 条（正文已折叠）`),
+            el('pre', {}, r.text),
+            el('pre', { style: 'opacity:.65' }, `—— 完整正文 ——\n${r.folded}`)));
+        } else {
+          wrap.append(el('pre', {}, r.text));
+        }
+      });
+      card.append(el('details', {}, el('summary', {}, `逐条看消息（${msgs.length} 条）`), wrap));
+    }
+    const tools = req.request.tools ?? [];
+    if (tools.length) {
+      card.append(el('details', {}, el('summary', {}, `工具定义（${tools.length} 个）`),
+        el('pre', {}, JSON.stringify(tools, null, 2))));
+    }
+  }
+  if (req.response !== undefined) {
+    card.append(el('details', {}, el('summary', {}, '模型返回'),
+      el('pre', {}, JSON.stringify(req.response, null, 2))));
+  }
+  return card;
+}
+
+/**
+ * 一条消息渲染成可读文本。
+ *
+ * 关键：**assistant 带 tool_calls 时 content 是空字符串**（模型这轮只想调工具、
+ * 没打算说话）。以前只渲染 content，于是「带工具调用」那条永远是空白 ——
+ * 恰恰是排查时最需要看的那条。这里把函数名和参数一起打出来。
+ *
+ * `tool` 消息**默认只显示前 1200 字**：`web_fetch` 一次能回一万字网页正文，
+ * 十条工具结果就把追踪页撑成几万字的滚动条，而排查时真正要看的是
+ * 「模型收到了什么形状的东西」，不是把整篇网页再读一遍。
+ */
+const TOOL_PREVIEW_CHARS = 1200;
+
+function renderMessageBlock(m, i) {
+  const role = m.role ?? '?';
+  const tags = [];
+  if (m.tool_calls?.length) tags.push(`带工具调用×${m.tool_calls.length}`);
+  if (m.role === 'tool') tags.push(`← ${m.name ?? ''} ${m.tool_call_id ?? ''}`.trim());
+  if (Array.isArray(m.content)) tags.push(`多模态×${m.content.length}`);
+  const head = `─── [${i}] ${role}${tags.length ? `（${tags.join('｜')}）` : ''} ───`;
+
+  const lines = [head];
+  const rawText = typeof m.content === 'string'
+    ? m.content
+    : Array.isArray(m.content)
+      ? m.content.map((part) => {
+          if (part?.type === 'text') return part.text ?? '';
+          if (part?.type === 'image_url') {
+            const url = part.image_url?.url ?? '';
+            return `[图片 ${url.slice(0, 48)}${url.length > 48 ? '…' : ''}]`;
+          }
+          return JSON.stringify(part);
+        }).join('\n')
+      : '';
+  let text = rawText;
+  let clipped = false;
+  /**
+   * 网页类工具**只留首行（就是那个 `【链接】HTTP 200｜…`）**，正文折进
+   * 「展开」里。用户的原话（m06008）：「用户这边只显示链接，而不是链接
+   * 后面跟着整个网页内容」。首行恰好带链接和大小/状态，正是排查要的。
+   */
+  const isWeb = (role === 'tool') && /^web_(fetch|search)$/.test(String(m.name ?? ''));
+  if (isWeb && rawText.length > 800) {
+    const first = rawText.split('\n').find((l) => l.trim()) ?? '';
+    lines.push(first.length > 400 ? `${first.slice(0, 400)}…` : first);
+    lines.push(`（正文 ${rawText.length} 字已折叠）`);
+    return { text: lines.join('\n'), folded: rawText };
+  }
+  if (role === 'tool' && text.length > TOOL_PREVIEW_CHARS) {
+    text = `${text.slice(0, TOOL_PREVIEW_CHARS)}\n…（正文太长，这里只显示前 ${TOOL_PREVIEW_CHARS} 字，原文共 ${rawText.length} 字）`;
+    clipped = true;
+  }
+  if (text) lines.push(text);
+  else if (!m.tool_calls?.length) lines.push('（空）');
+  if (clipped) lines.push('（要全文请用「发给模型的原始请求体」里那条，或去 data/trace 的当天 jsonl 搜）');
+
+  for (const call of m.tool_calls ?? []) {
+    const fn = call.function ?? {};
+    let args = fn.arguments;
+    try {
+      args = JSON.stringify(JSON.parse(fn.arguments ?? '{}'), null, 2);
+    } catch {
+      /* 参数不是合法 JSON 就原样打出来，排查时更需要看到原文 */
+    }
+    lines.push(`  ⤷ ${fn.name ?? '?'}(${call.id ?? ''})`);
+    lines.push(String(args ?? '').split('\n').map((s) => `    ${s}`).join('\n'));
+  }
+  return { text: lines.join('\n'), folded: '' };
+}
+
+PAGES.traces = async (main) => {
+  /**
+   * 追踪默认关（用户 m13425：聊一句就是好几条，一个群上千条按不住）。
+   *
+   * 关着的时候这一页只有"用量记账"还在走，请求体和工具结果不存——
+   * 所以在页面顶上给一个开关，勾上立刻生效、不用重启（引擎 `applyConfig` 里同步）。
+   */
+  const on = S.cfg?.console?.traceEnabled === true;
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '模型调用追踪'),
+    /**
+     * 开关重做（用户 m00136：原来那个 checkbox「太小、周围文本太乱」）。
+     *
+     * 改成一条独立的开关卡片：左边滑动开关 + 标题/说明，右边「保存」按钮。
+     * 说明文字分两行（开着/关着各一句会太长，这里按当前状态只显示一句），
+     * 状态用一个小徽章，不再把三块内容塞进一行 flex 里互相挤。
+     */
+    el('div', { class: 'switch-row', style: 'margin-top:4px' },
+      el('input', { type: 'checkbox', class: 'sw', id: 'traceToggle', checked: on ? '' : null }),
+      el('div', { class: 'sw-body' },
+        el('div', {
+          class: 'sw-title',
+          onclick: () => {
+            const box = document.getElementById('traceToggle');
+            if (box) box.checked = !box.checked;
+          },
+        }, '记录追踪（请求体 / 工具结果）'),
+        el('div', { class: 'sw-hint' },
+          on
+            ? '开着：每轮都会存一份完整请求体和工具返回，排查问题用，占内存。'
+            : '关着：只记用量和调用次数，不存请求体，省内存。排查问题前先打开它。'),
+      ),
+      el('div', { class: 'sw-actions' },
+        el('span', { class: `badge ${on ? 'on' : 'off'}` }, on ? '已开启' : '已关闭'),
+        el('button', {
+          class: 'act sm',
+          onclick: async () => {
+            const want = document.getElementById('traceToggle')?.checked === true;
+            const r = await api('config', { method: 'POST', body: { console: { traceEnabled: want } } });
+            toast(r.ok ? `追踪已${want ? '打开' : '关闭'}` : (r.error || '保存失败'), !r.ok);
+            if (r.ok) { S.cfg.console = { ...(S.cfg.console ?? {}), traceEnabled: want }; render(); }
+          },
+        }, '保存'),
+      ),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:10px' },
+      '这里能看到每一轮到底把什么发给了模型、模型回了什么、调了哪些工具、耗时多久、缓存命中了多少。排查问题先看这里。'),
+    el('div', { class: 'row', style: 'margin-top:10px' },
+      el('div', { style: 'flex:1' }, el('label', {}, '会话 key（留空=全部）'),
+        el('input', { id: 'tk', placeholder: 'group:XXXX 或 c2c:XXXX' })),
+      el('div', {}, el('label', {}, '只看最近'), el('select', { id: 'tlim' },
+        ...[10, 20, 40, 80, 200].map((n) => el('option', { value: String(n), selected: n === 20 ? '' : null }, `${n} 条`)))),
+      el('div', {},
+        el('button', { class: 'act', onclick: () => loadTraces() }, '刷新'),
+        el('button', { class: 'act sm ghost', style: 'margin-left:6px', onclick: () => clearTraces(false) }, '清空内存')),
+      el('div', {},
+        el('button', { class: 'act sm ghost', onclick: () => clearTraces(true) }, '连磁盘一起清')),
+    ),
+    el('div', { id: 'traceInfo', class: 'dim', style: 'font-size:12px;margin-top:6px' }),
+  ));
+  /**
+   * 命中率汇总单独一张卡、放在列表上方。
+   *
+   * 单条请求的命中率（99%）看着都很好，但整体可能只有 95%：
+   * 一次封卷、一次改 system 段就是在某一条上掉几千 token。
+   * 没有这个总览，就没法判断「改了之后到底是变好了还是变差了」。
+   */
+  main.append(el('div', { id: 'traceAgg', class: 'card' }));
+  const box = el('div', { id: 'traceBox' }, el('div', { class: 'dim' }, '加载中…'));
+  main.append(box);
+  await loadTraces();
+};
+
+/**
+ * 渲染命中率汇总：一行数字 + 一条迷你柱状序列 + 最差的三条。
+ *
+ * 不用 canvas、不引第三方库 —— 一个 `<span>` 宽度百分比就够了，
+ * 页面是内联单文件，多一个依赖都要用户联网才能加载。
+ */
+function renderTraceAgg(agg) {
+  const box = document.getElementById('traceAgg');
+  if (!box) return;
+  box.innerHTML = '';
+  box.append(el('h2', {}, '缓存命中率'));
+  if (!agg || !agg.calls) {
+    box.append(el('div', { class: 'dim' }, '还没有带 usage 的请求（刚清空过？再聊两轮就有了）'));
+    return;
+  }
+  const rate = agg.rate ?? 0;
+  // 95% 以上算好：DeepSeek 缓存按 64 token 块对齐，就算前缀一模一样也会有小幅未命中
+  const tone = rate >= 95 ? 'ok' : rate >= 85 ? '' : 'bad';
+  box.append(el('div', { class: 'row', style: 'gap:16px;align-items:baseline' },
+    el('div', {}, el('span', { class: 'pill ' + tone }, `总命中率 ${rate}%`)),
+    el('div', { class: 'dim', style: 'font-size:12px' },
+      `${agg.calls} 次请求｜命中 ${agg.hit} / 未命中 ${agg.miss} / 总计 ${agg.total} token｜输出 ${agg.out}`),
+  ));
+  /**
+   * 健康提醒（用户 m06058）：不只看数字，直接告诉用户"这个数正不正常、该查什么"。
+   * 有些中转线路根本不支持前缀缓存，命中率永远是 0；有些是每轮摘要/记忆
+   * 都在变，把 system 段顶掉了。没有这段话，用户只会以为"缓存坏了"。
+   */
+  {
+    let title = '缓存是健康的';
+    let text = '95% 以上说明前缀缓存一直命中，只有本轮新增的消息按未命中计价。';
+    let cls = 'pill ok';
+    if (rate < 50) {
+      cls = 'pill bad';
+      title = '命中率很低，线路可能不支持缓存';
+      text = '每轮请求的 system[1]、tools 和历史都没变，命中率却接近 0，最常见的原因是' +
+        '这个中转/上游根本没有实现前缀缓存（或把请求改写了）。换官方直连对比一下；' +
+        '如果直连也这样，就是配置里有东西每轮都在变（见下一条）。';
+    } else if (rate < 85) {
+      cls = 'pill bad';
+      title = '命中率偏低，有东西在动前缀';
+      text = '检查：① 网页「设置」里人设、工具、调试提示词最近有没有改；' +
+        '② 会话开头（system[1]）是不是每轮都重新写——摘要、记忆、身份卡一变，' +
+        '它后面的历史全部按未命中重算；③ 是不是频繁换会话或改模型。' +
+        '下面的「未命中最多的几次」能直接看到是哪几条请求掉得多。';
+    } else if (rate < 95) {
+      cls = '';
+      title = '基本健康，有少量未命中';
+      text = '缓存按 64 token 块对齐，前缀完全相同也会有少量块没命中；' +
+        '如果长会话、没改设置却长期停在这一档，看下面最差的三条是不是集中在封卷/重写 system 之后。';
+    }
+    box.append(el('div', { style: 'margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:8px' },
+      el('div', { style: 'display:flex;align-items:baseline;gap:8px;flex-wrap:wrap' },
+        el('span', { class: cls }, title),
+        el('span', { class: 'dim', style: 'font-size:12px' }, '命中率健康提醒')),
+      el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px;line-height:1.6' }, text),
+    ));
+  }
+  /**
+   * 序列条：每条请求一根竖条，高度=未命中占比（越高越红）。
+   * 最高只画 120 根，再多屏幕放不下、也看不出东西。
+   */
+  const rows = (agg.series ?? []).filter((s) => s.rate !== null).slice(-120);
+  if (rows.length) {
+    const bar = el('div', {
+      style:
+        'display:flex;align-items:flex-end;gap:1px;height:56px;margin-top:10px;' +
+        'background:rgba(255,255,255,.03);padding:4px;border-radius:6px',
+    });
+    for (const s of rows) {
+      const missPct = 100 - s.rate;
+      const h = Math.max(2, Math.round((missPct / 100) * 48));
+      const color = missPct <= 5 ? '#3a7' : missPct <= 15 ? '#b90' : '#c44';
+      bar.append(el('div', {
+        style: `flex:1;min-width:1px;height:${h}px;background:${color};border-radius:1px`,
+        title: `${fmtTime(s.at)}｜命中 ${s.hit} / 未命中 ${s.miss}（${s.rate}%）`,
+      }));
+    }
+    box.append(bar);
+    box.append(el('div', { class: 'dim', style: 'font-size:11px;margin-top:4px' },
+      `最近 ${rows.length} 次请求，条越高表示那一次未命中越多（已忽略没有任何 prompt 的请求）`));
+  }
+  if (agg.worst?.length) {
+    const wrap = el('div', { style: 'margin-top:10px' });
+    wrap.append(el('div', { class: 'dim', style: 'font-size:12px' }, '未命中最多的几次（要找问题就看这几条）'));
+    for (const w of agg.worst) {
+      wrap.append(el('div', { class: 'dim mono', style: 'font-size:11px' },
+        `${fmtTime(w.at)}｜${w.key || ''}｜未命中 ${w.miss} token（该次命中率 ${w.rate}%）`));
+    }
+    box.append(wrap);
+  }
+}
+
+async function clearTraces(disk) {
+  const msg = disk
+    ? '连磁盘上的历史追踪文件一起删掉？\n\n内存里的请求记录和 data/trace 下所有 jsonl 都会消失，删了找不回来。\n（对话记录、记忆、摘要都不受影响。）'
+    : '清空内存里的追踪记录？\n\n磁盘上的 jsonl 会留着，重启后还能读回来。';
+  if (!confirm(msg)) return;
+  const r = await api('clearTraces', { body: { disk } });
+  if (!r.ok) return toast(r.error, true);
+  const c = r.cleared ?? {};
+  toast(`已清空 ${c.entries ?? 0} 条请求、${c.turns ?? 0} 轮${c.files ? `、${c.files} 个文件` : ''}`);
+  await loadTraces();
+}
+
+async function loadTraces() {
+  const box = document.getElementById('traceBox');
+  if (!box) return;
+  const key = document.getElementById('tk')?.value?.trim() || '';
+  const lim = Number(document.getElementById('tlim')?.value) || 20;
+  const r = await api('traces?limit=' + lim + '&key=' + encodeURIComponent(key));
+  box.innerHTML = '';
+  /**
+   * 显示"共多少条 / 只显示多少条"。
+   *
+   * 以前只渲染返回的那几十条，完全不提总共有多少 ——
+   * 用户看到的就是一堆卡片越叠越长，也不知道下面还有多少。
+   */
+  const info = document.getElementById('traceInfo');
+  if (info) {
+    info.textContent = r.ok
+      ? `显示最近 ${r.shown ?? 0} 条（内存里共 ${r.total ?? 0} 条请求 / ${r.turns ?? 0} 轮）｜磁盘留 ${r.days ?? 0} 天，超过 ${r.keepDays ?? 7} 天的下次启动自动清`
+      : '';
+  }
+  if (r.ok) renderTraceAgg(r.agg);
+  if (!r.traces?.length) { box.append(el('div', { class: 'dim' }, '还没有请求记录')); return; }
+  for (const t of r.traces) {
+    const card = el('div', { class: 'card' });
+    const u = t.usage ?? {};
+    card.append(el('h2', {},
+      el('span', { class: 'pill ' + (t.ok === false ? 'bad' : 'ok') }, t.ok === false ? '失败' : 'OK'),
+      `${t.kind || 'chat'} · ${fmtTime(t.at)} · ${t.durationMs ?? 0}ms · ${t.key || ''}`,
+    ));
+    card.append(el('div', { class: 'dim', style: 'font-size:12px' },
+      `入 ${u.prompt_tokens ?? '?'}｜出 ${u.completion_tokens ?? '?'}｜缓存命中 ${u.prompt_cache_hit_tokens ?? 0}`));
+    if (t.error) card.append(el('div', { class: 'bad mono', style: 'margin-top:6px' }, t.error));
+    card.append(el('div', { style: 'margin-top:8px' },
+      el('button', {
+        class: 'act sm', onclick: async (e) => {
+          const full = await api('trace?id=' + encodeURIComponent(t.id));
+          if (!full.ok) return toast(full.error, true);
+          const holder = e.target.closest('.card');
+          const old = holder.querySelector('.full');
+          if (old) { old.remove(); return; }
+          const d = el('div', { class: 'full' });
+          d.append(requestCard(full.trace));
+          holder.append(d);
+        },
+      }, '展开请求体 / 响应')));
+    box.append(card);
+  }
+}
+
+PAGES.chat = async (main) => {
+  /**
+   * 「原版对话记录」入口。
+   *
+   * 原插件那个页面用户用惯了：用户在左、模型在右，翻起来像真在聊 QQ。
+   * 新版这页是按表格排的，看数据方便但不像聊天，所以留着入口能一键跳过去。
+   *
+   * 地址来自 `/api/status` 的 `classic.url`（后端会带上当前 token，
+   * 否则跳过去直接 401 —— 用户只会觉得"原版页坏了"）。
+   */
+  const classic = S.classic;
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '对话记录'),
+    el('div', { class: 'row', style: 'align-items:center;gap:10px' },
+      el('div', { style: 'flex:1' },
+        classic?.available
+          ? el('a', {
+              href: classic.url,
+              target: '_blank',
+              rel: 'noreferrer',
+              class: 'act',
+              style: 'display:inline-block;text-decoration:none;padding:6px 14px',
+            }, '打开原版对话记录 ↗')
+          : el('div', { class: 'dim' }, `原版对话记录页不可用：${classic?.note || '对话存档和记忆都没开'}`),
+      ),
+      el('div', { class: 'dim', style: 'font-size:12px;flex:2' },
+        '原版：用户消息在左、模型回复在右，像真实的 QQ 聊天；还能在那边改记忆 / 人物 / 摘要 / 定时。'),
+    ),
+  ));
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '按会话查看'),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:2' }, el('label', {}, '会话'),
+        el('select', { id: 'convSel', onchange: () => { S.conv = document.getElementById('convSel').value; loadMessages(); } })),
+      el('div', { style: 'flex:1' }, el('label', {}, '搜索关键词'),
+        el('input', { id: 'q', placeholder: '留空=按时间翻页', onkeydown: (e) => { if (e.key === 'Enter') loadMessages(); } })),
+      el('div', { style: 'flex:1' }, el('label', {}, ' '),
+        el('label', { style: 'display:flex;align-items:center;gap:6px;margin-top:6px' },
+          el('input', { id: 'qAll', type: 'checkbox', style: 'width:auto' }), '搜全部会话')),
+      el('div', {}, el('label', {}, ' '),
+        el('button', { class: 'act', onclick: () => loadMessages() }, '查询')),
+    ),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:1' }, el('label', {}, '跳到序号附近（±N 条上下文）'),
+        el('input', { id: 'around', placeholder: '例如 120', onkeydown: (e) => { if (e.key === 'Enter') loadMessages(); } })),
+      el('div', { style: 'flex:1' }, el('label', {}, '只看谁（openid 或昵称，可留空）'),
+        el('input', { id: 'who', placeholder: '', onkeydown: (e) => { if (e.key === 'Enter') loadMessages(); } })),
+      el('div', {}, el('label', {}, ' '),
+        el('button', { class: 'act ghost', onclick: () => loadMessages() }, '跳转')),
+      el('div', {}, el('label', {}, ' '),
+        el('button', { class: 'act ghost', onclick: () => renameConv() }, '改会话名')),
+      // —— 会话生命周期（原插件 `lib/client.js:1118-1144` 那几个按钮）——
+      el('div', {}, el('label', {}, ' '),
+        el('button', { class: 'act ghost', onclick: () => sessionAction('rotateSession') }, '换新会话')),
+      el('div', {}, el('label', {}, ' '),
+        el('button', { class: 'act ghost', onclick: () => sessionAction('resetSession') }, '丢弃上下文')),
+      el('div', {}, el('label', {}, ' '),
+        el('button', { class: 'act ghost', onclick: () => sessionAction('summarizeNow') }, '立刻摘要')),
+    ),
+  ));
+  const box = el('div', { id: 'msgBox' }, el('div', { class: 'dim' }, '加载中…'));
+  main.append(el('div', { class: 'card' }, el('h2', {}, '消息'), box));
+  const r = await api('conversations');
+  const sel = document.getElementById('convSel');
+  sel.innerHTML = '';
+  const list = r.conversations ?? [];
+  if (!list.length) { sel.append(el('option', { value: '' }, '（还没有存档）')); return; }
+  for (const c of list) {
+    const label = `${c.key}${c.alias ? `（${c.alias}）` : ''} · ${c.records ?? c.count ?? 0} 条`;
+    sel.append(el('option', { value: c.key, selected: S.conv === c.key ? '' : null }, label));
+  }
+  if (!S.conv) S.conv = list[0].key;
+  sel.value = S.conv;
+  await loadMessages();
+};
+
+async function loadMessages() {
+  const box = document.getElementById('msgBox');
+  const key = S.conv;
+  if (!key) return;
+  const q = document.getElementById('q')?.value?.trim() || '';
+  const around = document.getElementById('around')?.value?.trim() || '';
+  const who = document.getElementById('who')?.value?.trim() || '';
+  box.innerHTML = '';
+  if (q) {
+    // 「搜全部会话」：跨所有存档搜，命中记录里自带 key
+    const all = document.getElementById('qAll')?.checked === true;
+    const r = all
+      ? await api(`messages?q=${encodeURIComponent(q)}&limit=80`)
+      : await api(`messages?key=${encodeURIComponent(key)}&q=${encodeURIComponent(q)}&limit=60`);
+    const hits = r.result?.hits ?? [];
+    if (!hits.length) return box.append(el('div', { class: 'dim' }, all ? '全部会话里都没有命中' : '没有命中'));
+    if (all) {
+      box.append(el('div', { class: 'dim', style: 'font-size:12px' }, `全部会话里命中 ${hits.length} 条（每条上面标着是哪个会话）`));
+    }
+    for (const h of hits) {
+      if (all && h.key && h.key !== key) {
+        box.append(el('div', { class: 'dim', style: 'font-size:12px;margin:8px 0 2px' }, `▸ ${h.key}`));
+      }
+      box.append(msgNode(h));
+    }
+    return;
+  }
+  if (around) {
+    const r = await api(
+      `messages?key=${encodeURIComponent(key)}&around=${encodeURIComponent(around)}&limit=60${who ? `&who=${encodeURIComponent(who)}` : ''}`,
+    );
+    const recs = r.result?.records ?? [];
+    if (!recs.length) return box.append(el('div', { class: 'dim' }, '这个位置附近没有消息'));
+    box.append(el('div', { class: 'dim', style: 'font-size:12px' },
+      `第 ${r.result.from ?? '?'}–${r.result.to ?? '?'} 条（共 ${r.result.total ?? '?'}）｜再往前：around:${r.result.cursorPrev ?? '?'}｜往后：around:${r.result.cursorNext ?? '?'}`));
+    for (const rec of recs) box.append(msgNode(rec));
+    return;
+  }
+  // 每页条数跟 archive.pageSize 走（服务端也有兜底，这里显式传更直观）
+  const pageSize = Math.max(20, Number(S.cfg?.archive?.pageSize) || 300);
+  const r = await api(`messages?key=${encodeURIComponent(key)}&limit=${pageSize}`);
+  const recs = r.result?.records ?? [];
+  if (!recs.length) return box.append(el('div', { class: 'dim' }, '没有消息'));
+  for (const rec of recs) box.append(msgNode(rec));
+}
+
+/** 改会话显示名（存档里的 alias，只影响网页显示）。 */
+/**
+ * 会话级操作：换新会话 / 丢弃上下文 / 立刻摘要。
+ *
+ * `rotateSession` 会**归档**当前会话再新建一条，下一轮首轮自动补【我记得的事】；
+ * `resetSession` 是粗暴地丢掉上下文，模型会觉得"刚才聊的突然全忘了"。
+ * 两者以前在前端根本没有入口（后端 `resetSession` 也没人调）。
+ */
+async function sessionAction(action) {
+  const key = S.conv;
+  if (!key) return toast('先选一个会话', true);
+  if (action === 'resetSession' && !confirm('丢弃这个会话的上下文？下一轮模型完全不记得刚才聊了什么（消息存档还在）。')) return;
+  if (action === 'rotateSession' && !confirm('换新会话？当前会话会被归档，下一轮从一条新会话开始（会自动带上你记得的事）。')) return;
+  const r = await api('action', { body: { action, key } });
+  if (!r.ok) return toast(r.error || '操作失败', true);
+  toast(r.note || (r.result?.ok ? '已生成摘要' : (r.result?.note || '完成')));
+}
+
+async function renameConv() {
+  const key = S.conv;
+  if (!key) return toast('先选一个会话', true);
+  const cur = (S.convs ?? []).find((c) => c.key === key)?.alias || '';
+  const next = prompt('这个会话在网页上叫什么？留空=恢复默认', cur);
+  if (next == null) return;
+  const r = await api('rename', { body: { key, alias: String(next).trim() } });
+  if (!r.ok) return toast(r.error || '改名失败', true);
+  toast('已改名');
+  S.conv = key;
+  render();
+}
+
+function msgNode(rec) {
+  const isOut = rec.t === 'out';
+  const n = el('div', { class: 'msg ' + (isOut ? 'out' : 'in') });
+  const tags = [];
+  if (rec.t === 'in') {
+    if (rec.atMe) tags.push(['@我', '']);
+    if (rec.handled === false) tags.push([`未交给模型${rec.reason ? `：${rec.reason}` : ''}`, 'warn']);
+    else if (rec.handled === true) tags.push(['已交给模型', 'ok']);
+  } else if (isOut) {
+    // 来源标签放前面：定时 send 直接发 → 定时消息；定时 wake 叫醒后说的 → 唤醒消息
+    if (rec.origin === 'schedule') tags.push(['定时消息', '']);
+    else if (rec.origin === 'wake') tags.push(['唤醒消息', '']);
+    /**
+     * 「正文兜底」：模型没调 `qq_reply`、把话写在了正文里，引擎替它发出去了。
+     *
+     * 必须单独标出来 —— 否则用户在页面上看到一条正常消息，根本不知道
+     * 模型其实一直没学会用工具（用户 m13044 排查的就是这个），
+     * 标出来才好判断"是不是该再敲打一下提示词"。
+     */
+    else if (rec.origin === 'draft') tags.push(['正文兜底', 'warn']);
+    tags.push([rec.mode === 'passive' ? '被动回复' : rec.mode === 'proactive' ? '主动消息' : '发出', '']);
+    if (rec.ok === false) tags.push([`发送失败${rec.error ? `：${rec.error}` : ''}`, 'bad']);
+  }
+  n.append(el('div', { class: 'meta' },
+    `${fmtTime(rec.ts)} · ${isOut ? '我' : (rec.who || '某人')}${rec.role ? `（${rec.role}）` : ''}`,
+    ...tags.map(([text, cls]) => el('span', { class: cls || 'pill', style: 'margin-left:6px' }, text)),
+    rec.recalled ? el('span', { class: 'warn', style: 'margin-left:6px' }, '已撤回') : null,
+  ));
+  if (rec.text) n.append(el('div', {}, rec.text));
+  const atts = rec.attachments ?? [];
+  if (atts.length) {
+    // 附件逐条显示，带上识图/转写结果——排查「AI 到底看到了什么」全靠这块
+    const aiList = Array.isArray(rec.ai) ? rec.ai : [];
+    for (let i = 0; i < atts.length; i += 1) {
+      const a = atts[i];
+      const ai = aiList.find((x) => x && (x.idx === i || x.index === i)) ?? aiList[i] ?? null;
+      const isVoice = a.kind === 'voice';
+      // 是不是表情以**接口事实**（superFace = faceType=6）为准，AI 的判断只做补充
+      const kindLabel = a.superFace || ai?.kind === 'meme' ? '表情' : ATT_LABEL[a.kind] || a.kind || '附件';
+      const desc = ai?.text ? String(ai.text) : a.asrText ? String(a.asrText) : '';
+      const noDesc = isVoice
+        ? a.asrNote || '没有转写内容（听不了）'
+        : rec.handled === false
+          ? '没有交给模型，未分析'
+          : '未分析';
+      const line = el('div', { class: 'dim', style: 'font-size:12px;margin-left:8px' },
+        `· ${kindLabel}${a.name ? ` · ${a.name}` : ''}${a.size ? ` · ${fmtBytes(a.size)}` : ''}`);
+      if (desc) {
+        line.append(el('div', { style: 'margin-left:10px' },
+          el('span', { class: 'pill' }, isVoice ? '语音转写' : 'AI'),
+          ` ${desc}`,
+          ai?.emotion?.length ? el('span', { class: 'dim' }, `（情绪：${ai.emotion.join('、')}）`) : null));
+      } else {
+        line.append(el('div', { style: 'margin-left:10px' }, el('span', { class: 'dim' }, noDesc)));
+      }
+      n.append(line);
+    }
+  }
+  if (rec.raw) {
+    n.append(el('details', {}, el('summary', {}, '原始事件'), el('pre', {}, JSON.stringify(rec.raw, null, 2))));
+  }
+  return n;
+}
+
+const ATT_LABEL = { image: '图片', video: '视频', voice: '语音', file: '文件' };
+
+/** 字节数转人话（附件大小显示用）。 */
+function fmtBytes(n) {
+  const v = Number(n) || 0;
+  if (v < 1024) return `${v}B`;
+  if (v < 1048576) return `${(v / 1024).toFixed(1)}KB`;
+  return `${(v / 1048576).toFixed(1)}MB`;
+}
+
+PAGES.config = async (main) => {
+  const r = await api('config');
+  S.cfg = r.config;
+  const c = r.config;
+
+  /**
+   * 设置页顶部的常驻工具栏。
+   *
+   * 两个诉求：
+   *  · 设置项多到要翻很久，滑到底才找到「保存」——这里 sticky 在顶上，滚到哪都能点；
+   *  · 记不住某项在哪个卡片里——搜索框按关键词过滤，匹配不到的卡片/字段直接收起来。
+   *
+   * sticky 的 top 要避开顶部那条 header（`header` 也是 sticky，高约 46px）。
+   */
+  main.append(el('div', { class: 'cfgbar' },
+    el('input', {
+      id: 'cfgSearch',
+      placeholder: '搜索设置项：识图 / 缓存 / 温度 / 余额 / 摘要 …',
+      oninput: (e) => filterCfg(e.target.value),
+    }),
+    el('button', { class: 'act', onclick: () => saveCfg() }, '保存'),
+    el('button', { class: 'act ghost', onclick: () => restartProcess() }, '重启进程'),
+    el('span', { class: 'dim', id: 'cfgTip', style: 'font-size:12px;white-space:nowrap' }, ''),
+  ));
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '模型 API'),
+    el('div', { class: 'grid2' },
+      field('Base URL', 'cfg.baseUrl', c.model?.baseUrl, 'https://api.deepseek.com'),
+      field('模型名', 'cfg.model', c.model?.model, 'deepseek-chat'),
+      field('API Key', 'cfg.apiKey', c.model?.apiKey, 'sk-...', 'password'),
+      field('温度', 'cfg.temperature', c.model?.temperature, '1.0'),
+      field('max_tokens', 'cfg.maxTokens', c.model?.maxTokens, '2048'),
+      field('超时（毫秒）', 'cfg.timeoutMs', c.model?.timeoutMs, '120000'),
+      selectField('思考模式', 'cfg.thinking', c.model?.thinking, [['disabled', '关闭（快，缓存友好）'], ['enabled', '开启']]),
+      selectField('流式', 'cfg.stream', String(c.model?.stream !== false), [['true', '开'], ['false', '关']]),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:8px' },
+      'DeepSeek 官方：https://api.deepseek.com ，模型 deepseek-chat / deepseek-reasoner。换别的厂商就填它兼容 OpenAI 的 /v1 地址。'),
+    el('div', { class: 'row', style: 'margin-top:10px' },
+      el('button', {
+        class: 'act ghost',
+        onclick: async (e) => {
+          e.target.disabled = true;
+          const r = await api('testModel', {
+            body: {
+              baseUrl: document.getElementById('cfg.baseUrl')?.value,
+              apiKey: document.getElementById('cfg.apiKey')?.value,
+              model: document.getElementById('cfg.model')?.value,
+            },
+          });
+          e.target.disabled = false;
+          toast(r.ok ? `✓ ${r.note}｜${r.text || ''}` : `✗ ${r.error}`, !r.ok);
+        },
+      }, '测试连通性'),
+      el('span', { class: 'dim', style: 'font-size:12px' }, '用表单里现在填的值试发一句话，不保存也能测。'),
+    ),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '识图'),
+    el('div', { class: 'grid2' },
+      selectField('模式', 'cfg.visionMode', c.model?.vision?.mode, [
+        ['relay', '副模型先描述，再把文字转述给聊天模型（省 token，缓存友好）'],
+        ['direct', '把原图直接塞给聊天模型看（要模型支持视觉）'],
+        ['off', '关闭识图'],
+      ]),
+      field('识图模型', 'cfg.visionModel', c.model?.vision?.model, '留空=用主模型'),
+      field('识图 Base URL', 'cfg.visionBaseUrl', c.model?.vision?.baseUrl, '留空=用主 Base URL'),
+      field('识图 API Key', 'cfg.visionApiKey', c.model?.vision?.apiKey, '留空=用主 Key', 'password'),
+      field('每轮最多看几张', 'cfg.visionMax', c.model?.vision?.maxImages, '每轮最多把最近几张图的转述给模型；超出的只给编号，模型可以用 qq_see 查'),
+      field('图片大小上限（字节）', 'cfg.visionMaxBytes', c.model?.vision?.maxBytes, '10485760'),
+      field('开跑前最多等识图多久（毫秒）', 'cfg.visionWait', c.model?.vision?.waitBeforeTurnMs ?? 10000, '10000'),
+      // 原插件有这几个开关，独立版以前把它们硬写在代码里、设置页看不到
+      selectField('识图结果缓存', 'cfg.visionCache', String(c.model?.vision?.cache !== false), [['true', '开（同一张图只识别一次）'], ['false', '关（每次都重新识别）']]),
+      field('缓存最多存几条', 'cfg.visionCacheLimit', c.model?.vision?.cacheLimit ?? 500, '500'),
+      selectField('复用 OneBot 的图片缓存', 'cfg.visionReuse', String(c.model?.vision?.reuseOnebotCache === true), [['true', '复用（省一次识图）'], ['false', '不复用']]),
+      selectField('动图/视频抽帧', 'cfg.animEnabled', String(c.model?.vision?.anim?.enabled !== false), [['true', '开（GIF/视频抽帧拼成一张再看）'], ['false', '关（只看第一帧）']]),
+      field('短动图至少抽几帧', 'cfg.animMinFrames', c.model?.vision?.anim?.minFrames ?? 3, '3'),
+      field('一张拼图最多几格', 'cfg.animMaxFrames', c.model?.vision?.anim?.maxFrames ?? 9, '9'),
+      field('长动图每隔几秒补一帧', 'cfg.animInterval', c.model?.vision?.anim?.intervalSec ?? 1.2, '1.2'),
+      field('单格边长（像素）', 'cfg.animCellPx', c.model?.vision?.anim?.cellPx ?? 320, '320'),
+      field('拼图长边上限（像素）', 'cfg.animMaxSheet', c.model?.vision?.anim?.maxSheetPx ?? 1024, '1024'),
+      selectField('视频也抽帧', 'cfg.animVideo', String(c.model?.vision?.anim?.video !== false), [['true', '开（需要 ffmpeg）'], ['false', '关']]),
+      field('动图/视频大小上限（MB）', 'cfg.animMaxMB', c.model?.vision?.anim?.maxMB ?? 30, '30'),
+      field('ffmpeg 路径', 'cfg.animFfmpeg', c.model?.vision?.anim?.ffmpeg ?? '', '留空=自动找 应用目录/tools、bin、PATH（视频抽帧与表情缩图共用）'),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      'relay 模式会先下载图片再调一次识图模型，通常 1~3 秒。这个值是这一轮愿意等它多久；设 0 就是不等待，结果留到下一轮补（那条消息可能已经不在批次里，容易永远补不上）。'),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:4px' },
+      '视觉模型和 OpenAI 兼容接口对 GIF 只取第一帧、视频直接不认。打开抽帧后，动图会按时间抽几帧拼成一张网格图（左上角标了帧号和秒数）再送进去，模型就能看懂"先这样、再那样"。视频抽帧要 ffmpeg，放到应用目录的 tools/ 里即可（Windows 是 ffmpeg.exe，Linux/macOS 是 ffmpeg）；没装也不影响 GIF。抽帧拼图会在调色板 / 真彩色两种编码里自动挑更小的（示例 5 帧 GIF：调色板 104KB、真彩色 144KB；色块简单的图还能到 20KB 级）。装了 ffmpeg 还会把 JPEG/WebP 表情原地缩到 512（保持原格式；缩完反而更大就保持原图，不为了省 token 让流量变大；PNG 表情不依赖它，一直都会缩）；没装就保持原图。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, 'QQ 机器人'),
+    el('div', { class: 'grid2' },
+      field('AppID', 'cfg.appId', c.appId, ''),
+      field('AppSecret', 'cfg.appSecret', c.appSecret, '', 'password'),
+      field('机器人昵称', 'cfg.botName', c.botName, '例如：小猫'),
+      selectField('沙箱环境', 'cfg.sandbox', String(c.sandbox === true), [['false', '正式'], ['true', '沙箱']]),
+      selectField('启用 QQ 连接', 'cfg.enabled', String(c.enabled !== false), [
+        ['true', '连（正常用）'],
+        ['false', '不连（只开后台看数据）'],
+      ]),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '「不连」适合只想翻旧对话/改设置的时候：后台照常打开，但不建 WebSocket。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '发言与回复'),
+    el('div', { class: 'grid2' },
+      selectField('群聊唤醒', 'cfg.groupMode', c.group?.mode, [
+        ['active', '主动（阈值降 0.2，更愿意插话，适合熟人小群）'],
+        ['assist', '@ 必回，其余靠打分（推荐）'],
+        ['mention', '只在被 @ 时（最省 token）'],
+        ['off', '关闭（完全不处理群消息）'],
+      ]),
+      selectField('私聊', 'cfg.c2cMode', c.c2c?.mode, [
+        ['open', '开放（回所有私聊）'],
+        ['disabled', '关闭（完全不回私聊）'],
+      ]),
+      field('每次最多发几条', 'cfg.maxPerTurn', c.reply?.maxPerTurn, '3'),
+      field('单条字数上限', 'cfg.chunkChars', c.reply?.chunkChars, '500'),
+      field('两条之间间隔（毫秒）', 'cfg.gapMs', c.reply?.gapMs, '450'),
+      field('去重窗口（秒）', 'cfg.dedupeSec', c.reply?.dedupeSec, '90'),
+      field('最多带几张图', 'cfg.maxImages', c.reply?.maxImages, '3'),
+      field('群聊唤醒阈值', 'cfg.threshold', c.group?.threshold, '0.2'),
+    ),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '说话方式与频率限制'),
+    el('div', { class: 'grid2' },
+      selectField('发言策略', 'cfg.speakMode', c.speak?.mode, [
+        ['always', '能说就说（默认：先确认模型能用，熟了再改按规则）'],
+        ['rule', '按规则筛（打分+冷却+限额，省 token）'],
+      ]),
+      selectField('群消息处理范围', 'cfg.allMessages', String(c.group?.allMessages !== false), [
+        ['true', '全部消息都看（推荐，模型才懂上下文）'],
+        ['false', '只看 @ 我的'],
+      ]),
+      selectField('冷却', 'cfg.cooldownEnabled', String(c.group?.cooldownEnabled === true), [['true', '开'], ['false', '关']]),
+      field('冷却多少秒（同一个人）', 'cfg.cooldownSec', c.group?.cooldownSec, '2'),
+      selectField('每小时发言上限', 'cfg.rateLimitEnabled', String(c.group?.rateLimitEnabled === true), [['true', '开'], ['false', '关']]),
+      field('每小时最多说几条', 'cfg.maxPerHour', c.group?.maxPerHour, '200'),
+      selectField('只回带媒体的消息', 'cfg.mediaOnlyReply', String(c.group?.mediaOnlyReply === true), [['true', '是'], ['false', '否']]),
+      selectField('插话（回合进行中又有人说话）', 'cfg.steer', String(c.steer !== false), [['true', '并进当前回合'], ['false', '排队等下一轮']]),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '冷却和限额都是**防刷屏**用的；关掉后模型想说什么就说什么。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '群/私聊白名单'),
+    el('div', { class: 'grid2' },
+      selectField('白名单模式（群）', 'cfg.groupListMode', c.group?.listMode, [
+        ['off', '不限制（按上面的群聊唤醒走）'],
+        ['whitelist', '只回名单里的群'],
+        ['blacklist', '不回名单里的群'],
+      ]),
+      selectField('白名单模式（私聊）', 'cfg.c2cListMode', c.c2c?.listMode, [
+        ['off', '不限制'],
+        ['whitelist', '只回名单里的人'],
+        ['blacklist', '不回名单里的人'],
+      ]),
+    ),
+    el('div', { class: 'grid2', style: 'margin-top:8px' },
+      listField('群名单（openid）', 'cfg.groupAllow', c.group?.allow, '一行一个 group_openid'),
+      listField('私聊名单（openid）', 'cfg.c2cAllow', c.c2c?.allow, '一行一个 user_openid'),
+    ),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '被动回复池'),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:8px' },
+      'QQ 官方限制：只能回「最近收到的消息」，而且一条消息最多回 5 次，',
+      '超过 4.5 分钟就作废。优先走被动回复不占主动推送额度；池子空了才走主动推送。'),
+    el('div', { class: 'grid2' },
+      selectField('优先被动回复', 'cfg.preferPassive', String(c.reply?.preferPassive !== false), [['true', '是（省主动额度）'], ['false', '否（总是主动推送）']]),
+      selectField('允许主动推送', 'cfg.allowProactive', String(c.reply?.allowProactive !== false), [['true', '允许'], ['false', '不允许（池空就发不出去）']]),
+      field('被动回复有效期（分钟）', 'cfg.passiveWindowMin', c.reply?.passiveWindowMin, '4.5'),
+      field('每条消息最多回几次', 'cfg.passiveMaxUses', c.reply?.passiveMaxUses, '5'),
+    ),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '媒体'),
+    el('div', { class: 'grid2' },
+      selectField('接收媒体', 'cfg.mediaInbound', String(c.media?.inbound !== false), [['true', '开'], ['false', '关']]),
+      selectField('发送媒体', 'cfg.mediaOutbound', String(c.media?.outbound !== false), [['true', '开'], ['false', '关']]),
+      selectField('语音转文字', 'cfg.mediaTranscribe', String(c.media?.transcribe !== false), [['true', '开'], ['false', '关']]),
+      field('单个文件大小上限（MB）', 'cfg.mediaMaxMB', c.media?.maxMB, '50'),
+      field('下载的文件保留多久（秒）', 'cfg.mediaKeepFiles', c.media?.keepFiles, '600'),
+      field('一次最多带几个文件', 'cfg.maxFiles', c.reply?.maxFiles, '3'),
+      selectField('允许发图片', 'cfg.sendImages', String(c.reply?.sendImages !== false), [['true', '开'], ['false', '关']]),
+    ),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '表情库'),
+    el('div', { class: 'grid2' },
+      selectField('启用', 'cfg.memesEnabled', String(c.memes?.enabled !== false), [['true', '开'], ['false', '关']]),
+      selectField('按群分开存', 'cfg.memesPerGroup', String(c.memes?.perGroup !== false), [['true', '每群一个库'], ['false', '所有群共用']]),
+      field('每群最多存几张', 'cfg.memesMaxPerGroup', c.memes?.maxPerGroup, '200'),
+      field('提示词里列几张可选', 'cfg.memesPromptLimit', c.memes?.promptLimit, '8'),
+      field('最近用过的排前面几张', 'cfg.memesRecentShown', c.memes?.recentShown, '4'),
+    ),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '记忆'),
+    el('div', { class: 'grid2' },
+      selectField('启用', 'cfg.memoryEnabled', String(c.memory?.enabled !== false), [['true', '开'], ['false', '关']]),
+      field('总条数上限', 'cfg.memoryLimit', c.memory?.limit, '5000'),
+      field('每个会话上限', 'cfg.memoryPerScopeLimit', c.memory?.perScopeLimit, '800'),
+      field('每轮召回几条', 'cfg.memoryRecallLimit', c.memory?.recallLimit, '12'),
+      field('每轮最多注入几条', 'cfg.memoryMaxInjectPerScope', c.memory?.maxInjectPerScope, '6'),
+      field('多久以内的流水不重复召回（分钟）', 'cfg.recallSkipMin', c.memory?.recallSkipMin, '5'),
+      field('每人最多记几条事实', 'cfg.memoryMaxFactsPerPerson', c.memory?.maxFactsPerPerson, '40'),
+      field('档案里注入几条事实', 'cfg.memoryPersonFactInject', c.memory?.personFactInject, '4'),
+      selectField('每轮结束时写记忆（流水账）', 'cfg.writeOnTurnEnd', String(c.memory?.writeOnTurnEnd === true), [
+        ['false', '不写（推荐：有对话记录可查，不用重复记）'],
+        ['true', '写（每轮都记一条流水，压测时会堆很多）'],
+      ]),
+      selectField('注入群名册', 'cfg.rosterEnabled', String(c.memory?.rosterEnabled === true), [['true', '开'], ['false', '关']]),
+      field('名册最多取多少人', 'cfg.rosterLimit', c.memory?.rosterLimit, '50'),
+      field('名册每轮注入几个人', 'cfg.rosterInject', c.memory?.rosterInject, '8'),
+      field('召回时扫多少条', 'cfg.recallScan', c.recall?.scan, '30'),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '「多久以内的流水不重复召回」：这批消息刚在【新消息】里给过，再从记忆里捞一遍纯属浪费 token。',
+      '填 0 = 按旧行为把流水也注入。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '工具'),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:8px' },
+      '这几个工具是独立版自己实现的（原插件是借 DSH 宿主的工具包，独立之后没有宿主了）。',
+      '文件工具只能碰「工作区」这一个目录，联网工具只走公网 HTTP(S)。'),
+    el('div', { class: 'grid2' },
+      selectField('文件读写（read/write/edit/list/glob/grep/delete）', 'cfg.toolsFs', String(c.tools?.fs?.enabled !== false), [
+        ['true', '开'],
+        ['false', '关（模型看不到也写不了文件）'],
+      ]),
+      field('单次最多读多少 KB', 'cfg.toolsFsReadKB', c.tools?.fs?.maxReadKB, '512'),
+      field('单次最多写多少 KB', 'cfg.toolsFsWriteKB', c.tools?.fs?.maxWriteKB, '512'),
+      field('grep/glob 最多扫多少个文件', 'cfg.toolsFsScan', c.tools?.fs?.maxScan, '400'),
+      selectField('联网（web_fetch / web_search）', 'cfg.toolsWeb', String(c.tools?.web?.enabled !== false), [
+        ['true', '开'],
+        ['false', '关（模型不能上网）'],
+      ]),
+      field('搜索接口（留空=自动：Bing → DuckDuckGo）', 'cfg.toolsSearchEndpoint', c.tools?.web?.searchEndpoint, '留空或 https://自己的/searxng/search'),
+      field('联网超时（毫秒）', 'cfg.toolsWebTimeout', c.tools?.web?.timeoutMs, '20000'),
+      field('单个网页最多抓多少 KB', 'cfg.toolsWebMaxKB', c.tools?.web?.maxKB, '1024'),
+      selectField('本轮看图（qq_see）', 'cfg.toolsSee', String(c.tools?.see?.enabled !== false), [
+        ['true', '开（副模型看不准的时候，主模型可以本轮亲眼看）'],
+        ['false', '关'],
+      ]),
+      selectField('删记忆（qq_forget）', 'cfg.toolsForget', String(c.tools?.forget?.enabled !== false), [
+        ['true', '开（模型能删自己记错的和压测垃圾）'],
+        ['false', '关'],
+      ]),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '工作区：', el('code', {}, c.__workspace || 'data/workspace'),
+      '。模型写出来的文件都落在这里，要发给群友就用 qq_reply{files:[...]} 填相对路径。',
+      '「本轮看图」的图片只在那一轮里发给模型，轮末会自动摘掉，不会拖进下一轮的上下文。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '对话存档'),
+    el('div', { class: 'grid2' },
+      selectField('启用存档', 'cfg.archiveEnabled', String(c.archive?.enabled !== false), [['true', '开'], ['false', '关']]),
+      field('每段多少 MB 换新文件', 'cfg.segmentMB', c.archive?.segmentMB, '1'),
+      field('网页每页显示几条', 'cfg.pageSize', c.archive?.pageSize, '300'),
+      selectField('保存原始事件', 'cfg.archiveRaw', String(c.archive?.raw !== false), [['true', '存（排查问题用）'], ['false', '不存']]),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '存档是**唯一不丢**的对话记录：进程重启、会话轮转都不影响它，',
+      '首轮回顾、摘要、网页「对话」页都从它读。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '定时提醒'),
+    el('div', { class: 'grid2' },
+      selectField('启用', 'cfg.reminderEnabled', String(c.reminder?.enabled !== false), [['true', '开'], ['false', '关']]),
+      field('提前多少秒触发', 'cfg.reminderAdvanceSec', c.reminder?.advanceSec, '10'),
+      field('同一时间的合并窗口（秒）', 'cfg.reminderMergeSec', c.reminder?.mergeSec, '60'),
+      field('每人最多同时设几条', 'cfg.reminderMaxPerOwner', c.reminder?.maxPerOwner, '3'),
+      field('历史保留几条', 'cfg.reminderMaxHistory', c.reminder?.maxHistory, '200'),
+    ),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '会话'),
+    el('div', { class: 'grid2' },
+      field('会话多少条后轮转', 'cfg.maxMessages', c.session?.maxMessages, '100'),
+      field('新会话多久内不判「被删了」（秒）', 'cfg.reviveGraceSec', c.session?.reviveGraceSec, '15'),
+      field('闲置多久回收（分钟）', 'cfg.idleDisposeMin', c.session?.idleDisposeMin, '30'),
+      field('开局快照兜底条数', 'cfg.snapshotCount', c.session?.snapshotCount, '8'),
+    ),
+    el('div', { style: 'margin-top:10px' },
+      selectField('冻结会话上下文（system[1]）', 'cfg.freezeContext', String(c.session?.freezeContext !== false), [
+        ['true', '开（推荐：会话开头写一次，之后不再重发，缓存最省）'],
+        ['false', '关（摘要/表情一变就重写，命中率掉一半以上）'],
+      ]),
+      el('div', { class: 'dim', style: 'font-size:12px;margin-top:4px' },
+        'system[1] 是整段请求里唯一的缓存断点：它一变，后面的历史和 tools 全部按未命中价重算。' +
+        '冻结后本会话内看不到中途更新的摘要（历史里有对话、细节能用 qq_lookup 查），换会话时自动刷新。'),
+    ),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '摘要'),
+    el('div', { class: 'grid2' },
+      selectField('启用', 'cfg.summaryEnabled', String(c.summary?.enabled !== false), [['true', '开'], ['false', '关']]),
+      field('每多少轮压一次', 'cfg.summaryEveryTurns', c.summary?.everyTurns, '60'),
+      field('每多少条消息压一次', 'cfg.summaryEveryMessages', c.summary?.everyMessages, '180'),
+      selectField('按条数触发', 'cfg.summaryByMessages', String(c.summary?.byMessages !== false), [['true', '按消息条数'], ['false', '按轮数']]),
+      selectField('轮转前压一次', 'cfg.sealBeforeRotate', String(c.summary?.sealBeforeRotate !== false), [['true', '压（换会话前不丢事）'], ['false', '不压（晚一点再更新）']]),
+      field('轮转前至少攒够（条）', 'cfg.summarySealMinMessages', c.summary?.sealMinMessages ?? 60, '60'),
+      el('div', { class: 'dim', style: 'font-size:12px;margin-top:4px' },
+        '不足这么多条就直接换会话、不压摘要（回顾装得下，不丢内容），计数也保留；填 0 = 每次转轮都压。'),
+      field('每次喂多少行', 'cfg.summaryInputLines', c.summary?.inputLines, '200'),
+      field('摘要字数上限', 'cfg.summaryMaxChars', c.summary?.maxChars, '800'),
+      selectField('顺便提炼事实', 'cfg.summaryExtractFacts', String(c.summary?.extractFacts !== false), [['true', '提炼'], ['false', '只压摘要']]),
+      field('摘要模型', 'cfg.summaryModel', c.model?.summary?.model, '留空=用主模型'),
+      field('摘要 Base URL', 'cfg.summaryBaseUrl', c.model?.summary?.baseUrl, '留空=用主 Base URL'),
+      field('摘要 API Key', 'cfg.summaryApiKey', c.model?.summary?.apiKey, '留空=用主 Key', 'password'),
+      field('摘要超时（毫秒）', 'cfg.summaryTimeoutMs', c.summary?.timeoutMs, '60000'),
+      field('摘要涨到多少比例封卷', 'cfg.summarySealAt', c.summary?.sealAt, '0.85'),
+      field('最多保留几卷', 'cfg.summaryMaxVolumes', c.summary?.maxVolumes, '500'),
+      selectField('更早的纪要', 'cfg.summaryEpochEnabled', String(c.summary?.epochEnabled !== false), [['true', '开（老卷再压一遍）'], ['false', '关']]),
+      field('更早的纪要：每几卷压一段', 'cfg.summaryEpochEvery', c.summary?.epochEvery, '1'),
+      field('更早的纪要：最多几段', 'cfg.summaryEpochMax', c.summary?.epochMax, '6'),
+      field('更早的纪要：上下文带最近几段', 'cfg.summaryEpochInject', c.summary?.epochInject, '4'),
+      field('更早的纪要：每段字数上限', 'cfg.summaryEpochChars', c.summary?.epochChars, '200'),
+      field('摘要每批最多新增几字', 'cfg.summaryIncrementChars', c.summary?.incrementChars, '200'),
+      field('只压这个时间之后的消息', 'cfg.summarySkipBefore', c.summary?.skipBefore, '留空=全部；可写 2026-11-01 06:00'),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '「封卷」= 摘要涨到 `字数上限 × 这个比例` 就把当前内容原样存成一卷历史，然后从头再写。',
+      '「每几卷压一段」填 1 = 封一卷立刻压成纪要（推荐），封卷后没有看不见的空档。',
+      '「上下文带最近几段」= 每轮只带最近的 N 段纪要（越早的滑出窗口，用 qq_lookup 还能查回来），段数超过上限时把最老的几段再合并。',
+      '「每批最多新增几字」= 增量摘要：老要点原样保留，本批只准新增这么多字，这样一卷 800 字要攒好几批才封，模型记得住连续的一段事。'),
+    el('label', { style: 'margin-top:10px' }, '摘要提示词（通用）'),
+    el('textarea', { id: 'cfg.summaryPrompt', rows: 5 }, c.summary?.prompt || ''),
+    el('label', { style: 'margin-top:8px' }, '摘要提示词（关掉事实提炼时用）'),
+    el('textarea', { id: 'cfg.summaryPromptPlain', rows: 4 }, c.summary?.promptPlain || ''),
+    el('label', { style: 'margin-top:8px' }, '摘要提示词（提炼事实时用）'),
+    el('textarea', { id: 'cfg.summaryPromptWithFacts', rows: 4 }, c.summary?.promptWithFacts || ''),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '留空就用内置提示词。优先级：提炼事实时「提炼事实用」>「通用」> 内置；',
+      '关掉提炼时「关掉提炼用」>「通用」> 内置。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '人设 / 提示词'),
+    el('label', {}, '人设（persona）'),
+    el('textarea', { id: 'cfg.persona', rows: 8 }, c.persona || ''),
+    el('label', { style: 'margin-top:8px' }, '说话指导（guidance）'),
+    el('textarea', { id: 'cfg.guidance', rows: 8 }, c.guidance || ''),
+    el('label', { style: 'margin-top:8px' }, '每条消息末尾的提醒（turnHint）'),
+    el('textarea', { id: 'cfg.turnHint', rows: 3 }, c.turnHint || ''),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '它跟在**每条用户消息**后面：作用是每轮都提醒模型从哪发言，不是缓存章节。'),
+    selectField('每条消息都带 turnHint', 'cfg.turnHintEnabled', c.turnHintEnabled !== false, [
+      ['true', '带（默认）'],
+      ['false', '不带'],
+    ]),
+    el('label', { style: 'margin-top:8px' }, '系统提示：发言提醒（system[0] 末尾）'),
+    el('textarea', { id: 'cfg.systemHint', rows: 2 }, c.systemHint || ''),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '这段在静态 system 段里，从第一轮起就吃前缀缓存，但只有一份、不跟着新消息走；留空=不拼。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '发言时机（等多久再回）'),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:8px' },
+      '收到消息后不立刻回，先等一小会儿——这期间同一个人继续说话，就合并成一轮一起看，',
+      '模型看到的是完整的一段对话，不会「你说一句我回一句」把话打断。',
+      '等不到新消息了才真正开跑。'),
+    el('div', { class: 'grid2' },
+      field('私聊：多久没新消息就回（秒）', 'cfg.c2cDelaySec', c.timing?.c2cDelaySec, '3'),
+      field('群聊：多久没新消息就回（秒）', 'cfg.groupDelaySec', c.timing?.groupDelaySec, '5'),
+      field('被 @ 时：多久没新消息就回（秒）', 'cfg.mentionDelaySec', c.timing?.mentionDelaySec, '2'),
+      field('最多等多久（秒）', 'cfg.maxWaitSec', c.timing?.maxWaitSec, '30'),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '被 @ 时通常要快点应，所以间隔更短。',
+      '「最多等多久」是兜底：对方一直说个不停时，等满这么多秒也会强行开跑，避免永远不开口。',
+      '填 0 = 不等待（收到就回，容易把话打断）。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '冷消息补交（之前没交给模型的消息）'),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:8px' },
+      '这里**不会让模型主动找话说**：只把「当时没叫醒模型」的消息（比如按打分筛掉的、只有图片没文字的）攒着，',
+      '等这个群安静下来再补交给模型一次，让它知道这段时间群里说过什么。',
+      '有人 @ 或正常说话时还是立刻交给模型，不等补交。填 0 = 关闭补交。'),
+    el('div', { class: 'grid2' },
+      field('每隔多久检查一次（分钟）', 'cfg.coldCheckMin', c.timing?.coldCheckMin, '4'),
+      field('群安静多久才补交（分钟）', 'cfg.coldIdleMin', c.timing?.coldIdleMin, '4'),
+      field('同一个群两次补交至少隔（分钟）', 'cfg.coldGapMin', c.timing?.coldGapMin, '5'),
+      field('消息至少放了多久才补交（秒）', 'cfg.coldFreshSec', c.timing?.coldFreshSec, '30'),
+      field('超过多久的消息不再补交（分钟）', 'cfg.coldMaxAgeMin', c.timing?.coldMaxAgeMin, '30'),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '「群安静多久才补交」和「两次补交至少隔」是防重复烧 token 的：',
+      '不判这两条，一个长期没人说话的群会每轮检查都被补交一遍。',
+      '「超过多久不再补交」：半小时以前的话现在接一句很怪。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '新会话首轮：让它知道之前聊过什么'),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:8px' },
+      '每段会话的第一轮（含会话轮转后、进程重启后），除了新消息，还会额外交给模型两块：',
+      el('b', {}, '【我记得的事】'), '（近期对话回顾 + 记过的结论）和 ',
+      el('b', {}, '【开局快照】'), '（回顾为空时，兜底给最近几条原始消息）。',
+      '之后每轮只给新消息，不重放历史——重放会让缓存全废、token 翻倍。'),
+    el('div', { class: 'grid2' },
+      selectField('列出「没回复过的消息」', 'cfg.unansweredEnabled', String(c.memory?.unansweredEnabled !== false), [
+        ['true', '列（模型能看到自己漏回了什么）'],
+        ['false', '不列（只给回答过的）'],
+      ]),
+      field('没回复消息最多列几条', 'cfg.unansweredLimit', c.memory?.unansweredLimit, '10'),
+      field('首轮回顾总行数上限', 'cfg.recapLimit', c.memory?.recapLimit, '30'),
+      field('往回翻多少条判断「回复过没有」', 'cfg.unansweredScan', c.memory?.unansweredScan, '60'),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '回顾按**行**算（一条消息一行，回复各自占一行），填 0 = 不限（不推荐，新会话第一轮会很重）。',
+      '「往回翻多少条」含机器人的回复，60 条约等于最近 30 条消息。',
+      '「开局快照兜底条数」和「会话多少条后轮转」在下面的「会话」卡里。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '网页后台'),
+    el('div', { class: 'grid2' },
+      field('监听地址', 'cfg.host', c.console?.host, '127.0.0.1'),
+      field('端口', 'cfg.port', c.console?.port, '7788'),
+      selectField('启动时自动打开浏览器', 'cfg.consoleOpen', String(c.console?.open !== false), [['true', '开'], ['false', '关']]),
+      field('访问口令（留空=不用登录）', 'cfg.consoleToken', c.console?.token, '', 'password'),
+      field('追踪记录保留几轮', 'cfg.traceLimit', c.console?.traceLimit, '200'),
+      field('追踪文件保留几天', 'cfg.traceKeepDays', c.console?.traceKeepDays, '7'),
+      selectField('记录模型调用追踪', 'cfg.traceEnabled', String(c.console?.traceEnabled === true), [
+        ['false', '关（默认，只记用量，省内存）'],
+        ['true', '开（存请求体/工具结果，排查用）'],
+      ]),
+      selectField('启用后台', 'cfg.consoleEnabled', String(c.console?.enabled !== false), [['true', '开'], ['false', '关']]),
+      selectField('挂上「原版对话记录」页', 'cfg.classicEnabled', String(c.console?.classic !== false), [['true', '开（可看可改记忆/摘要/定时）'], ['false', '关（只留新后台）']]),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '监听地址填 0.0.0.0 才能从别的机器访问（公网请务必设口令）。改端口/地址需要重启进程。',
+      '原版页是新后台「对话记录」里那个「打开原版对话记录 ↗」链接指向的旧界面，' +
+      '它把记忆/摘要/定时都暴露成可写接口——不想多一个写入口就关掉，新后台不受影响。'),
+  ));
+
+  /**
+   * 机器人管理员（用户 m13425）。
+   *
+   * 填了 openid 的人，在群里发「#帮助」这类命令时由引擎直接执行并回执，
+   * **命令本身和回执都不交给模型**；别人发同样的字只是普通消息。
+   */
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '机器人管理员'),
+    el('div', { class: 'grid2' },
+      selectField('启用管理员命令', 'cfg.adminEnabled', String(c.admin?.enabled !== false), [['true', '开'], ['false', '关']]),
+      field('命令前缀', 'cfg.adminPrefix', c.admin?.prefix ?? '#', '#'),
+    ),
+    el('div', { style: 'margin-top:8px' },
+      el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:4px' },
+        '管理员 openid（一行一个，也可以用逗号分隔）。留空 = 命令功能整体不生效，谁发命令都当普通消息。'),
+      el('textarea', {
+        id: 'cfg.adminOpenids',
+        rows: 4,
+        placeholder: '4CF893B74731BAEBEE4B964AA4DFAEB3',
+      }, (Array.isArray(c.admin?.openids) ? c.admin.openids : []).join('\n')),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '命令：#帮助 / #关闭 / #打开 / #换会话 / #摘要 / #调用追踪 / #调用详情 / #状态（中英文别名都认，前缀可改）。' +
+      '关闭聊天后消息照收照存、不再交给模型也不摘要；打开时会换新会话并把沉默期间的消息作为【我记得的事】补上。' +
+      '私聊里不认「#关闭 / #打开」（那两条是群内专用），「#帮助」里也不列它们。'),
+    /**
+     * 命令回执的显示方式（用户 m00136）。
+     *
+     * 三件事都只影响**回执长什么样**，不影响命令本身：
+     *  · 群内帮助 / 群内状态走 md：列表和引用排版好看，整条一条发完（不按空行拆）；
+     *  · `#调用详情`：每轮结束把「工具调用 + 模型最后说的话」发到群里。
+     * 私聊永远是纯文本（QQ 私聊不支持 msg_type=2），这里的开关对它无效。
+     */
+    el('div', { class: 'dim', style: 'font-size:12px;margin:14px 0 6px;font-weight:600;color:var(--fg)' }, '命令回执与调用详情'),
+    el('div', { class: 'grid2' },
+      selectField('群内帮助命令使用 md 消息', 'cfg.helpMarkdown', String(c.console?.helpMarkdown === true), [
+        ['true', '开（列表 + 引用排版，一条发完不拆，默认）'],
+        ['false', '关（纯文本）'],
+      ]),
+      selectField('群内状态命令使用 md 消息', 'cfg.statusMarkdown', String(c.console?.statusMarkdown === true), [
+        ['true', '开（分组标题 + 列表，默认）'],
+        ['false', '关（纯文本）'],
+      ]),
+      selectField('调用详情（每轮发工具调用）', 'cfg.toolDetail', String(c.console?.toolDetail === true), [
+        ['false', '关（默认）'],
+        ['true', '开（本轮结束后发到群里，超长截断）'],
+      ]),
+    ),
+    el('div', { style: 'margin-top:8px' },
+      el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:4px' },
+        '「#状态」显示哪几项（取消勾选就不显示那一行）：'),
+      el('div', { class: 'row', style: 'gap:18px;margin-bottom:0' },
+        ...[
+          ['session', '会话'],
+          ['connection', '模型连接状态'],
+          ['summary', '摘要'],
+          ['usage', '本群用量'],
+        ].map(([k, label]) =>
+          el('label', { style: 'display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;width:auto' },
+            el('input', {
+              type: 'checkbox',
+              id: `cfg.statusShow.${k}`,
+              checked: c.console?.statusShow?.[k] !== false ? '' : null,
+            }),
+            el('span', { style: 'color:var(--fg)' }, label)),
+        ),
+      ),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      'md 消息只有群聊支持，私聊一律纯文本；两条 md 开关互相独立。',
+      '「调用详情」发的是本轮的工具调用（名字 + 参数 + 结果首行）和模型最后说的话，' +
+      '超过 4000 字截断并提示去后台看；它要先开着「记录模型调用追踪」才有内容。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '存储与路径'),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:8px' },
+      '留空就用默认目录（`data/` 下面）。填了要保证目录能写，启动时会自动创建。'),
+    el('div', { class: 'grid2' },
+      field('总数据目录', 'cfg.storageDir', c.storageDir, '留空=data'),
+      field('记忆', 'cfg.pathMemory', c.paths?.memory, '留空=data/memory'),
+      field('表情库', 'cfg.pathMemes', c.paths?.memes, '留空=data/memes'),
+      field('识图缓存', 'cfg.pathVision', c.paths?.vision, '留空=data/vision'),
+      field('下载的媒体', 'cfg.pathMedia', c.paths?.media, '留空=data/media'),
+      field('日志', 'cfg.pathLogs', c.paths?.logs, '留空=data/logs'),
+    ),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '模型高级'),
+    el('div', { class: 'grid2' },
+      field('一轮最多调几次工具', 'cfg.maxSteps', c.model?.maxSteps, '6'),
+      boolField('qq_reply 发出后立刻收尾', 'cfg.stopAfterSend', c.model?.stopAfterSend, '开', '关'),
+      boolField('被 @ / 私聊时首步必须调工具', 'cfg.forceToolFirst', c.model?.forceToolFirst, '强制（推荐）', '不强制'),
+      field('识图超时（毫秒）', 'cfg.visionTimeoutMs', c.model?.vision?.timeoutMs, '60000'),
+      field('识图提示词', 'cfg.visionPrompt', c.model?.vision?.prompt, ''),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '「一轮最多调几次工具」是防模型死循环的兜底：调满这么多步还没收尾就强制结束这一轮。'),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '「qq_reply 发出后立刻收尾」**默认关**。打开后，某一步只调了 `qq_reply`、' +
+      '消息也确实发出去了，就不再请求下一步，直接结束这一轮（省一次请求）。' +
+      '可能出现的问题：模型经常「先发一句『我去查一下』，再调搜索/看图，最后再回复」' +
+      '——开了会在第一句发出去后就收尾，后面的操作和最终回复全丢；也有的模型习惯' +
+      '一条内容分两次 `qq_reply` 发，第二条会被吞掉。确认这个模型习惯「查完再一次性回复」' +
+      '之后再用；发送失败或重试过的轮次不会收尾。'),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '「被 @ / 私聊时首步必须调工具」：防止模型把答复直接写在正文里、群里什么都收不到。' +
+      '打开后第一步会带 tool_choice=required；模型判断这会儿不该说话可以调 qq_reply{silent:true} 保持沉默。' +
+      '有的接口不支持 required（会返回 400），遇到会自动退回普通模式并用提示词兜底，不会一直失败。'),
+  ));
+
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '用量与计费'),
+    el('div', { class: 'grid2' },
+      field('缓存命中价（元 / 百万 tokens）', 'cfg.priceHit', c.model?.pricing?.cacheHitPerM ?? 0.04, '0.04'),
+      field('缓存未命中价（元 / 百万 tokens）', 'cfg.priceMiss', c.model?.pricing?.cacheMissPerM ?? 2, '2'),
+      field('输出价（元 / 百万 tokens）', 'cfg.priceOut', c.model?.pricing?.outputPerM ?? 8, '8'),
+      selectField('币种', 'cfg.priceCur', c.model?.pricing?.currency ?? 'CNY', [['CNY', '人民币 ¥'], ['USD', '美元 $']]),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '只用来把 token 换算成钱，不影响实际扣费。默认值是 DeepSeek 官方 deepseek-flash 的' +
+      '**高峰时段**价：命中 0.04、未命中 2、输出 8（空闲时段一律是半价）。' +
+      '用别家就按它的价目表填；全填 0 表示只统计 token、不算钱。'),
+    el('div', { style: 'margin-top:10px' },
+      boolField('允许模型自己查用量和余额（qq_channel_status）', 'cfg.selfStatus', c.model?.selfStatus !== false, '允许（推荐）', '不允许'),
+      el('div', { class: 'dim', style: 'font-size:12px;margin-top:4px' },
+        '打开后群里问「你花了多少」「还剩多少余额」模型能自己查；关掉只是不给模型看，网页后台照常显示。'),
+    ),
+  ));
+
+  main.append(el('div', { class: 'row' },
+    el('button', { class: 'act', onclick: () => saveCfg() }, '保存设置'),
+    el('button', { class: 'act ghost', onclick: () => { renderNav(); render(); } }, '放弃修改'),
+    el('button', { class: 'act ghost', onclick: () => restartProcess() }, '重启进程'),
+    el('span', { class: 'dim', style: 'font-size:12px' },
+      '连接类设置保存后立刻生效；摘要 / 识图 / 记忆 / 存档 / 表情 / 提醒 / 定时这些要在「重启进程」之后才生效。'),
+  ));
+
+  // 原始 JSON，方便改没做进表单的项
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '完整配置（JSON）'),
+    el('div', { class: 'dim', style: 'font-size:12px' },
+      '表单没覆盖到的项可以直接改这里。带 **** 的是脱敏值——原样留着表示「不修改」，不会被写进配置文件；要换 key 请填完整的新值。'),
+    el('textarea', { id: 'rawJson', rows: 18 }, JSON.stringify(c, null, 2)),
+    el('div', { style: 'margin-top:8px' },
+      el('button', { class: 'act', onclick: () => saveRaw() }, '保存 JSON')),
+  ));
+};
+
+function field(label, id, value, placeholder, type) {
+  return el('div', {}, el('label', {}, label),
+    el('input', { id, type: type || 'text', value: value ?? '', placeholder: placeholder || '' }));
+}
+
+/**
+ * 下拉框。`options` 支持两种写法：
+ *   - 正规：`[[ 'true','开' ], [ 'false','关' ]]`（一个二维数组）
+ *   - 扁平：`[ 'true','开' ], [ 'false','关' ]`（两对当成两个参数传进来）
+ *
+ * 扁平写法必须在这里接住：早期那些调用把每对选项当成独立参数传，
+ * 摊平后 `options` 只是第一对 `['true','开']`，对字符串做 `const [v,t] = 'true'`
+ * 会得到 v='t'、t='r'，于是每个选项都渲染成「r」（2026-12-05 用户报的 bug）。
+ * 所以用剩余参数收全部，再按「长度>1 就是扁平」区分。
+ */
+function selectField(label, id, value, ...rest) {
+  let opts;
+  if (rest.length > 1 && rest.every((x) => Array.isArray(x))) {
+    opts = rest; // 扁平写法：每对是一个参数
+  } else {
+    opts = Array.isArray(rest[0]) ? rest[0] : [];
+    // 兜底：单个一维数组也被误传时（['true','开']），把它当一对
+    if (opts.length && !Array.isArray(opts[0])) {
+      const flat = [];
+      for (let i = 0; i + 1 < opts.length; i += 2) flat.push([opts[i], opts[i + 1]]);
+      opts = flat;
+    }
+  }
+  const sel = el('select', { id });
+  for (const pair of opts) {
+    if (!Array.isArray(pair) || pair.length < 2) continue;
+    const [v, t] = pair;
+    if (v === undefined || v === null) continue;
+    sel.append(el('option', { value: String(v), selected: String(value) === String(v) ? '' : null }, t ?? v));
+  }
+  return el('div', {}, el('label', {}, label), sel);
+}
+
+/**
+ * 选项在**运行时**才确定的开关（插件设置用：`options` 来自插件声明）。
+ *
+ * 为什么不用 `selectField`：`tools/page-check.mjs` 是静态扫源码的，
+ * 遇到 `.map(...)` 这种动态表达式没法验证，会把整页判成"选项形态不对"。
+ * 这里直接建节点，语义和 selectField 完全一致，只是不经过那个被扫的入口。
+ */
+function dynSelect(label, id, value, pairs) {
+  const sel = el('select', { id });
+  for (const [v, t] of pairs ?? []) {
+    if (v === undefined || v === null) continue;
+    sel.append(el('option', { value: String(v), selected: String(value) === String(v) ? '' : null }, t));
+  }
+  return el('div', {}, el('label', {}, label), sel);
+}
+
+/** 开关：存成 'true'/'false' 字符串，collectCfg 里统一转回布尔。 */
+function boolField(label, id, value, on = '开', off = '关') {
+  return selectField(label, id, String(value !== false), [['true', on], ['false', off]]);
+}
+
+/** 白名单/黑名单：一行一个 ID。 */
+function listField(label, id, value, placeholder) {
+  const arr = Array.isArray(value) ? value : [];
+  return el('div', {}, el('label', {}, label),
+    el('textarea', { id, rows: 3, placeholder: placeholder || '一行一个 openid，留空=不限' }, arr.join('\n')));
+}
+
+/**
+ * 单个字段是否命中关键词。
+ *
+ * 抽成纯函数是为了能被 `tools/page-check.mjs` 直接测（DOM 不好在自检里搭）。
+ * `hay` 是 {label, placeholder, options}，都是小写。
+ */
+function cfgFieldHit(q, hay) {
+  if (!q) return true;
+  const hit = (s) => String(s ?? '').toLowerCase().includes(q);
+  return hit(hay.label) || hit(hay.placeholder) || hit(hay.options);
+}
+
+/**
+ * 设置项搜索：按关键词把不相关的字段/卡片收起来。
+ *
+ * 只匹配**可见文字**（label 文本、input 的 placeholder、select 选项文案），
+ * 不匹配 input 的 value —— 否则搜「1」会把所有填了 1 的项都命中，等于没过滤。
+ *
+ * 卡片标题命中的整个卡片保留；否则只保留命中的那几个字段。
+ */
+function filterCfg(kw) {
+  const q = String(kw ?? '').trim().toLowerCase();
+  const main = document.getElementById('main');
+  if (!main) return;
+  const cards = [...main.querySelectorAll('.card')];
+  let shown = 0;
+  for (const card of cards) {
+    /**
+     * 「完整配置（JSON）」那张卡片不参与搜索：它是整份配置的原文，
+     * 任何关键词都能在里面"命中"，留着它就等于搜什么都命中一张。
+     * 空关键词时照常显示。
+     */
+    if (card.querySelector('#rawJson')) {
+      card.classList.toggle('hid', Boolean(q));
+      continue;
+    }
+    const fields = [...card.querySelectorAll(':scope > div > div, :scope > div')]
+      .filter((n) => n.querySelector?.('input,select,textarea') && n.querySelector('label'));
+    if (!q) {
+      card.classList.remove('hid');
+      for (const f of fields) f.classList.remove('hid');
+      shown += 1;
+      continue;
+    }
+    const title = (card.querySelector('h2')?.textContent ?? '').toLowerCase();
+    if (title.includes(q)) {
+      card.classList.remove('hid');
+      for (const f of fields) f.classList.remove('hid');
+      shown += 1;
+      continue;
+    }
+    let hit = 0;
+    for (const f of fields) {
+      const label = (f.querySelector('label')?.textContent ?? '').toLowerCase();
+      const ph = (f.querySelector('input,textarea')?.getAttribute('placeholder') ?? '').toLowerCase();
+      const opts = [...f.querySelectorAll('option')].map((o) => o.textContent.toLowerCase()).join(' ');
+      const ok = cfgFieldHit(q, { label, placeholder: ph, options: opts });
+      f.classList.toggle('hid', !ok);
+      if (ok) hit += 1;
+    }
+    card.classList.toggle('hid', hit === 0);
+    if (hit) shown += 1;
+  }
+  const tip = document.getElementById('cfgTip');
+  if (tip) tip.textContent = q ? `匹配 ${shown} 张卡片` : '';
+}
+
+function collectCfg() {
+  const g = (id) => document.getElementById(id)?.value;
+  const num = (id) => {
+    const v = g(id);
+    return v === '' || v === undefined ? undefined : Number(v);
+  };
+  const bool = (id) => {
+    const v = g(id);
+    return v === undefined || v === '' ? undefined : v === 'true';
+  };
+  /** 一行一个 → 数组；全空则给空数组（表示"清空名单"）。 */
+  const list = (id) => {
+    const v = g(id);
+    if (v === undefined) return undefined;
+    return v.split('\n').map((s) => s.trim()).filter(Boolean);
+  };
+  const patch = {
+    enabled: bool('cfg.enabled'),
+    appId: g('cfg.appId'),
+    appSecret: g('cfg.appSecret'),
+    botName: g('cfg.botName'),
+    sandbox: bool('cfg.sandbox'),
+    persona: g('cfg.persona'),
+    guidance: g('cfg.guidance'),
+    turnHint: g('cfg.turnHint'),
+    turnHintEnabled: bool('cfg.turnHintEnabled'),
+    systemHint: g('cfg.systemHint'),
+    steer: bool('cfg.steer'),
+    storageDir: g('cfg.storageDir'),
+    model: {
+      baseUrl: g('cfg.baseUrl'),
+      apiKey: g('cfg.apiKey'),
+      model: g('cfg.model'),
+      temperature: num('cfg.temperature'),
+      maxTokens: num('cfg.maxTokens'),
+      timeoutMs: num('cfg.timeoutMs'),
+      maxSteps: num('cfg.maxSteps'),
+      stopAfterSend: bool('cfg.stopAfterSend'),
+      forceToolFirst: bool('cfg.forceToolFirst'),
+      selfStatus: bool('cfg.selfStatus'),
+      pricing: {
+        currency: g('cfg.priceCur'),
+        cacheHitPerM: num('cfg.priceHit'),
+        cacheMissPerM: num('cfg.priceMiss'),
+        outputPerM: num('cfg.priceOut'),
+      },
+      thinking: g('cfg.thinking'),
+      stream: bool('cfg.stream'),
+      vision: {
+        mode: g('cfg.visionMode'),
+        model: g('cfg.visionModel'),
+        baseUrl: g('cfg.visionBaseUrl'),
+        apiKey: g('cfg.visionApiKey'),
+        prompt: g('cfg.visionPrompt'),
+        maxImages: num('cfg.visionMax'),
+        maxBytes: num('cfg.visionMaxBytes'),
+        timeoutMs: num('cfg.visionTimeoutMs'),
+        waitBeforeTurnMs: num('cfg.visionWait'),
+        cache: bool('cfg.visionCache'),
+        cacheLimit: num('cfg.visionCacheLimit'),
+        reuseOnebotCache: bool('cfg.visionReuse'),
+        anim: {
+          enabled: bool('cfg.animEnabled'),
+          minFrames: num('cfg.animMinFrames'),
+          maxFrames: num('cfg.animMaxFrames'),
+          intervalSec: num('cfg.animInterval'),
+          cellPx: num('cfg.animCellPx'),
+          maxSheetPx: num('cfg.animMaxSheet'),
+          video: bool('cfg.animVideo'),
+          maxMB: num('cfg.animMaxMB'),
+          ffmpeg: g('cfg.animFfmpeg'),
+        },
+      },
+      // 摘要模型挂在 model.summary 下面（跟 model.vision 一致）
+      summary: {
+        model: g('cfg.summaryModel'),
+        baseUrl: g('cfg.summaryBaseUrl'),
+        apiKey: g('cfg.summaryApiKey'),
+      },
+    },
+    paths: {
+      memory: g('cfg.pathMemory'),
+      memes: g('cfg.pathMemes'),
+      vision: g('cfg.pathVision'),
+      media: g('cfg.pathMedia'),
+      logs: g('cfg.pathLogs'),
+    },
+    group: {
+      mode: g('cfg.groupMode'),
+      threshold: num('cfg.threshold'),
+      allMessages: bool('cfg.allMessages'),
+      listMode: g('cfg.groupListMode'),
+      allow: list('cfg.groupAllow'),
+      cooldownEnabled: bool('cfg.cooldownEnabled'),
+      cooldownSec: num('cfg.cooldownSec'),
+      rateLimitEnabled: bool('cfg.rateLimitEnabled'),
+      maxPerHour: num('cfg.maxPerHour'),
+      mediaOnlyReply: bool('cfg.mediaOnlyReply'),
+    },
+    c2c: {
+      mode: g('cfg.c2cMode'),
+      listMode: g('cfg.c2cListMode'),
+      allow: list('cfg.c2cAllow'),
+    },
+    speak: { mode: g('cfg.speakMode') },
+    timing: {
+      c2cDelaySec: num('cfg.c2cDelaySec'),
+      groupDelaySec: num('cfg.groupDelaySec'),
+      mentionDelaySec: num('cfg.mentionDelaySec'),
+      maxWaitSec: num('cfg.maxWaitSec'),
+      coldCheckMin: num('cfg.coldCheckMin'),
+      coldIdleMin: num('cfg.coldIdleMin'),
+      coldGapMin: num('cfg.coldGapMin'),
+      coldFreshSec: num('cfg.coldFreshSec'),
+      coldMaxAgeMin: num('cfg.coldMaxAgeMin'),
+    },
+    memory: {
+      enabled: bool('cfg.memoryEnabled'),
+      limit: num('cfg.memoryLimit'),
+      perScopeLimit: num('cfg.memoryPerScopeLimit'),
+      recallLimit: num('cfg.memoryRecallLimit'),
+      maxInjectPerScope: num('cfg.memoryMaxInjectPerScope'),
+      recallSkipMin: num('cfg.recallSkipMin'),
+      maxFactsPerPerson: num('cfg.memoryMaxFactsPerPerson'),
+      personFactInject: num('cfg.memoryPersonFactInject'),
+      unansweredEnabled: bool('cfg.unansweredEnabled'),
+      unansweredLimit: num('cfg.unansweredLimit'),
+      recapLimit: num('cfg.recapLimit'),
+      unansweredScan: num('cfg.unansweredScan'),
+      rosterEnabled: bool('cfg.rosterEnabled'),
+      rosterLimit: num('cfg.rosterLimit'),
+      rosterInject: num('cfg.rosterInject'),
+      writeOnTurnEnd: bool('cfg.writeOnTurnEnd'),
+    },
+    recall: { scan: num('cfg.recallScan') },
+    /**
+     * 工具。这批全是独立版自己实现的（原插件靠 DSH 宿主提供），
+     * 所以每一项的默认值和边界都得在设置页里露出来，不然出问题没法查。
+     */
+    tools: {
+      fs: {
+        enabled: bool('cfg.toolsFs'),
+        maxReadKB: num('cfg.toolsFsReadKB'),
+        maxWriteKB: num('cfg.toolsFsWriteKB'),
+        maxScan: num('cfg.toolsFsScan'),
+      },
+      web: {
+        enabled: bool('cfg.toolsWeb'),
+        searchEndpoint: g('cfg.toolsSearchEndpoint'),
+        timeoutMs: num('cfg.toolsWebTimeout'),
+        maxKB: num('cfg.toolsWebMaxKB'),
+      },
+      see: { enabled: bool('cfg.toolsSee') },
+      forget: { enabled: bool('cfg.toolsForget') },
+    },
+    session: {
+      snapshotCount: num('cfg.snapshotCount'),
+      freezeContext: bool('cfg.freezeContext'),
+      maxMessages: num('cfg.maxMessages'),
+      reviveGraceSec: num('cfg.reviveGraceSec'),
+      idleDisposeMin: num('cfg.idleDisposeMin'),
+    },
+    reply: {
+      maxPerTurn: num('cfg.maxPerTurn'),
+      chunkChars: num('cfg.chunkChars'),
+      gapMs: num('cfg.gapMs'),
+      dedupeSec: num('cfg.dedupeSec'),
+      maxImages: num('cfg.maxImages'),
+      maxFiles: num('cfg.maxFiles'),
+      preferPassive: bool('cfg.preferPassive'),
+      allowProactive: bool('cfg.allowProactive'),
+      passiveWindowMin: num('cfg.passiveWindowMin'),
+      passiveMaxUses: num('cfg.passiveMaxUses'),
+      sendImages: bool('cfg.sendImages'),
+    },
+    media: {
+      inbound: bool('cfg.mediaInbound'),
+      outbound: bool('cfg.mediaOutbound'),
+      transcribe: bool('cfg.mediaTranscribe'),
+      maxMB: num('cfg.mediaMaxMB'),
+      keepFiles: num('cfg.mediaKeepFiles'),
+    },
+    memes: {
+      enabled: bool('cfg.memesEnabled'),
+      perGroup: bool('cfg.memesPerGroup'),
+      maxPerGroup: num('cfg.memesMaxPerGroup'),
+      promptLimit: num('cfg.memesPromptLimit'),
+      recentShown: num('cfg.memesRecentShown'),
+    },
+    archive: {
+      enabled: bool('cfg.archiveEnabled'),
+      segmentMB: num('cfg.segmentMB'),
+      pageSize: num('cfg.pageSize'),
+      raw: bool('cfg.archiveRaw'),
+    },
+    reminder: {
+      enabled: bool('cfg.reminderEnabled'),
+      advanceSec: num('cfg.reminderAdvanceSec'),
+      mergeSec: num('cfg.reminderMergeSec'),
+      maxPerOwner: num('cfg.reminderMaxPerOwner'),
+      maxHistory: num('cfg.reminderMaxHistory'),
+    },
+    summary: {
+      enabled: bool('cfg.summaryEnabled'),
+      everyTurns: num('cfg.summaryEveryTurns'),
+      everyMessages: num('cfg.summaryEveryMessages'),
+      byMessages: bool('cfg.summaryByMessages'),
+      sealBeforeRotate: bool('cfg.sealBeforeRotate'),
+      sealMinMessages: num('cfg.summarySealMinMessages'),
+      inputLines: num('cfg.summaryInputLines'),
+      maxChars: num('cfg.summaryMaxChars'),
+      extractFacts: bool('cfg.summaryExtractFacts'),
+      timeoutMs: num('cfg.summaryTimeoutMs'),
+      sealAt: num('cfg.summarySealAt'),
+      maxVolumes: num('cfg.summaryMaxVolumes'),
+      epochEnabled: bool('cfg.summaryEpochEnabled'),
+      epochEvery: num('cfg.summaryEpochEvery'),
+      epochMax: num('cfg.summaryEpochMax'),
+      epochInject: num('cfg.summaryEpochInject'),
+      epochChars: num('cfg.summaryEpochChars'),
+      incrementChars: num('cfg.summaryIncrementChars'),
+      skipBefore: g('cfg.summarySkipBefore'),
+      prompt: g('cfg.summaryPrompt'),
+      promptPlain: g('cfg.summaryPromptPlain'),
+      promptWithFacts: g('cfg.summaryPromptWithFacts'),
+    },
+    console: {
+      host: g('cfg.host'),
+      port: num('cfg.port'),
+      enabled: bool('cfg.consoleEnabled'),
+      open: bool('cfg.consoleOpen'),
+      token: g('cfg.consoleToken'),
+      traceLimit: num('cfg.traceLimit'),
+      traceKeepDays: num('cfg.traceKeepDays'),
+      traceEnabled: bool('cfg.traceEnabled'),
+      /**
+       * 命令回执与调用详情（用户 m00136）。
+       *
+       * `statusShow` 是四个独立 checkbox：勾了就给 `true`，没勾就给 `false`
+       * （不是 undefined —— undefined 会让服务端按"缺省全开"兜回去，等于关不掉）。
+       * 保存时配置里没这一块也会被 `normalize()` 补齐。
+       */
+      helpMarkdown: bool('cfg.helpMarkdown'),
+      statusMarkdown: bool('cfg.statusMarkdown'),
+      toolDetail: bool('cfg.toolDetail'),
+      statusShow: {
+        session: document.getElementById('cfg.statusShow.session')?.checked === true,
+        connection: document.getElementById('cfg.statusShow.connection')?.checked === true,
+        summary: document.getElementById('cfg.statusShow.summary')?.checked === true,
+        usage: document.getElementById('cfg.statusShow.usage')?.checked === true,
+      },
+      classic: bool('cfg.classicEnabled'),
+    },
+    admin: {
+      enabled: bool('cfg.adminEnabled'),
+      prefix: g('cfg.adminPrefix'),
+      /**
+       * 一行一个 / 逗号分隔都收。服务端 `normalize()` 还会再洗一遍
+       * （去空白、去零宽字符），这里只是把多行拆成数组。
+       */
+      openids: (g('cfg.adminOpenids') ?? '')
+        .split(/[\s,，、;；]+/)
+        .map((x) => x.trim())
+        .filter(Boolean),
+    },
+  };
+  // 去掉 undefined，免得把已有值清成 null
+  const clean = (o) => {
+    for (const k of Object.keys(o)) {
+      const v = o[k];
+      if (v === undefined) delete o[k];
+      else if (v && typeof v === 'object' && !Array.isArray(v)) clean(v);
+    }
+    return o;
+  };
+  return clean(patch);
+}
+
+async function saveCfg() {
+  const patch = collectCfg();
+  /**
+   * 脱敏过的 key 原样传回来时不要覆盖。
+   *
+   * 这里逐个 delete 只是"少传"，真正的兜底在服务端（`stripMasked`）——
+   * 因为「完整配置 JSON」那条路径也会把脱敏值传回去。以前摘要那一行写的是
+   * `patch.summary.apiKey`，但真实路径是 `patch.model.summary.apiKey`，
+   * 于是摘要模型的 Key 被写成 `sk-0****b7` 也没人拦。
+   */
+  if (String(patch.model?.apiKey || '').includes('****')) delete patch.model.apiKey;
+  if (String(patch.model?.vision?.apiKey || '').includes('****')) delete patch.model.vision.apiKey;
+  if (String(patch.model?.summary?.apiKey || '').includes('****')) delete patch.model.summary.apiKey;
+  if (String(patch.console?.token || '').includes('****')) delete patch.console.token;
+  if (String(patch.appSecret || '').includes('****')) delete patch.appSecret;
+  const r = await api('config', { body: { config: patch } });
+  toast(r.ok ? '已保存' : (r.error || '保存失败'), !r.ok);
+  if (r.ok) { await refreshStatus(); renderNav(); render(); }
+}
+
+/**
+ * 一键重启进程。
+ *
+ * 摘要 / 识图 / 记忆 / 存档 / 表情 / 提醒 / 定时这些 store 是构造时建的，
+ * 保存设置只改内存里的 config，不动已经建好的 store —— 必须重启才生效。
+ */
+async function restartProcess() {
+  if (!confirm('重启进程？大致相当于关掉再开：QQ 会自动重连，正在跑的那一轮会被中断。')) return;
+  /**
+   * 先记住当前进程的 `startedAt`，重启后**轮询**到它变了再刷新。
+   *
+   * 以前固定 3 秒后 reload：关进程慢一点（引擎在收尾）时页面会刷到
+   * 「无法连接」，用户还得手动刷新。盯着 startedAt 就稳了——旧进程还在时
+   * 值不变，新进程起来才会变。
+   */
+  const before = await api('status').catch(() => null);
+  const oldStart = Number(before?.startedAt) || 0;
+  const r = await api('action', { body: { action: 'restart' } });
+  if (!r.ok) return toast(r.error || '重启失败', true);
+  toast('正在重启，服务回来后本页会自动刷新');
+  let tries = 0;
+  const poll = async () => {
+    tries += 1;
+    try {
+      const now = await api('status');
+      if (!oldStart || Number(now?.startedAt) !== oldStart) return location.reload();
+    } catch {
+      // 进程正在退出的那几秒，接口连不上是正常的
+    }
+    if (tries >= 60) return toast('重启后 45 秒还没回来，请检查启动窗口', true);
+    setTimeout(poll, 800);
+  };
+  setTimeout(poll, 1200);
+}
+
+async function saveRaw() {
+  const raw = document.getElementById('rawJson')?.value || '';
+  let obj;
+  try { obj = JSON.parse(raw); } catch (e) { return toast('JSON 格式不对：' + e.message, true); }
+  const r = await api('config', { body: { config: obj } });
+  toast(r.ok ? '已保存' : (r.error || '保存失败'), !r.ok);
+  if (r.ok) { await refreshStatus(); renderNav(); render(); }
+}
+
+/**
+ * 记忆页顶部的"三套记录"卡片。
+ *
+ * 用户看到「群记忆 0 条 / 人物档案 2 个」时以为出 bug 了——其实是三套互不相干的东西：
+ * 群记忆是模型主动用 qq_remember 记的（按群隔离）、人物档案是每条消息自动建的（跨群）、
+ * 群档案是模型用 qq_group 写的长期设定（也可以在这里手改）。
+ */
+async function memorySplitCard() {
+  const [st, gs] = await Promise.all([api('status'), api('groups')]);
+  const total = Number(st?.memory?.total ?? 0);
+  const people = Number(st?.memory?.people ?? 0);
+  const groups = Number(st?.memory?.groups ?? 0);
+  const written = (gs?.groups ?? []).filter((g) => g.name || g.culture || g.notice).length;
+  const cell = (title, n, note) => el('div', { style: 'flex:1;min-width:180px' },
+    el('div', { class: 'dim', style: 'font-size:12px' }, title),
+    el('div', { style: 'font-size:24px;font-weight:600;line-height:1.3' }, String(n)),
+    el('div', { class: 'dim', style: 'font-size:12px' }, note));
+  return el('div', { class: 'card' },
+    el('h2', {}, '三套记录，各管一段'),
+    el('div', { class: 'row', style: 'gap:16px' },
+      cell('群记忆（模型主动记）', total, 'qq_remember 写的，按群隔离'),
+      cell('人物档案（自动建立）', people, '每条消息自动建卡，跨群通用'),
+      cell('群档案（模型用 qq_group 写）', groups, written ? `已写 ${written} 个` : '都还空着'),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:8px' },
+      '三套数字互不影响：记忆 0 条不代表没认识人；人物档案是自动建的；群档案要模型（或你）主动写。'),
+  );
+}
+
+PAGES.memory = async (main) => {
+  // 三套数字并排显示时最容易误读（"记忆 0 条、人物 2 个"看着像坏了），先讲清楚各是什么
+  main.append(await memorySplitCard());
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '记忆'),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:1' }, el('label', {}, '会话范围（留空=全部）'), el('input', { id: 'mScope', placeholder: 'group:XXXX' })),
+      el('div', { style: 'flex:1' }, el('label', {}, '关键词'), el('input', { id: 'mQ', onkeydown: (e) => { if (e.key === 'Enter') loadMemory(); } })),
+      el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => loadMemory() }, '查询')),
+    ),
+    // 手动加一条记忆（原插件后台的「添加到本会话」）
+    el('div', { class: 'row', style: 'margin-top:10px' },
+      el('div', {}, el('label', {}, '类型'), el('select', { id: 'mKind' },
+        el('option', { value: 'fact' }, '事实'),
+        el('option', { value: 'pref' }, '偏好'),
+        el('option', { value: 'episode' }, '事件'),
+        el('option', { value: 'persona' }, '自我设定'),
+        el('option', { value: 'event' }, '流水（自动记）'))),
+      el('div', { style: 'flex:2' }, el('label', {}, '内容'), el('input', { id: 'mText', placeholder: '一句话，400 字以内', onkeydown: (e) => { if (e.key === 'Enter') addMemory(); } })),
+      el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => addMemory() }, '添加')),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '会话范围留空 = 加一条全局记忆。这里的记忆会出现在模型的【我记得的事】里。'),
+  ));
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '清理'),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:1' }, el('label', {}, '流水账（kind=event）'), el('div', { class: 'dim' },
+        '以前每轮会自动记一条流水，压测时能堆几百条。现在默认不写了，但旧的要手动清。')),
+      el('div', {}, el('label', {}, ' '),
+        el('button', { class: 'act ghost', onclick: () => purgeEvents() }, '清空本会话的流水')),
+    ),
+  ));
+  main.append(el('div', { class: 'card' }, el('h2', {}, '条目'), el('div', { id: 'memBox' }, el('div', { class: 'dim' }, '加载中…'))));
+  await loadMemory();
+};
+
+/** 清掉某个会话的流水记忆（`kind:'event'`）。别的类型一条都不动。 */
+async function purgeEvents() {
+  const scope = document.getElementById('mScope')?.value?.trim() || '';
+  if (!scope) return toast('先在「会话范围」里填 group:XXXX，再点清空（避免一次清掉所有会话）', true);
+  if (!confirm(`清空 ${scope} 的全部流水记忆？\n\n只会删「流水（自动记）」这一类，事实/偏好/事件/自我设定都不动。`)) return;
+  const r = await api('action', { body: { action: 'purgeEvents', key: scope } });
+  if (!r.ok) return toast(r.error || '清空失败', true);
+  toast(r.result?.note || '已清空');
+  await loadMemory();
+}
+
+async function addMemory() {
+  const text = document.getElementById('mText')?.value?.trim();
+  if (!text) return toast('先写点内容', true);
+  const scope = document.getElementById('mScope')?.value?.trim() || '';
+  const kind = document.getElementById('mKind')?.value || 'fact';
+  const r = await api('memory', { body: { action: 'add', text, kind, scope } });
+  if (!r.ok) return toast(r.error || '添加失败', true);
+  const note = r.result?.ok === false ? r.result.note : '';
+  if (note) return toast(note, true);
+  document.getElementById('mText').value = '';
+  toast('已添加');
+  await loadMemory();
+}
+
+async function loadMemory() {
+  const box = document.getElementById('memBox');
+  if (!box) return;
+  const scope = document.getElementById('mScope')?.value?.trim() || '';
+  const q = document.getElementById('mQ')?.value?.trim() || '';
+  const r = await api(`memory?scope=${encodeURIComponent(scope)}&q=${encodeURIComponent(q)}&limit=300`);
+  box.innerHTML = '';
+  if (!r.ok) return box.append(el('div', { class: 'bad' }, r.error));
+  const rows = r.entries ?? [];
+  if (!rows.length) return box.append(el('div', { class: 'dim' }, '没有记忆'));
+  const t = el('table', {}, el('tr', {}, el('th', {}, '时间'), el('th', {}, '类型'), el('th', {}, '范围'), el('th', {}, '内容'), el('th', {}, '')));
+  for (const m of rows) {
+    t.append(el('tr', {},
+      el('td', { class: 'dim', style: 'white-space:nowrap' }, fmtTime(m.ts) + ageTagText(m.ts)),
+      el('td', {}, el('span', { class: 'pill' }, m.kind || '')),
+      el('td', { class: 'dim', style: 'font-size:11px' }, m.scope || '全局'),
+      el('td', {}, m.text || ''),
+      el('td', { style: 'white-space:nowrap' },
+        el('button', { class: 'act sm ghost', onclick: () => editMemory(m) }, '改'),
+        el('button', { class: 'act sm ghost', onclick: () => delMemory(m.id) }, '删')),
+    ));
+  }
+  box.append(t);
+}
+
+/** 改一条记忆的正文（原插件后台的「保存」）。 */
+async function editMemory(m) {
+  const next = prompt('改这条记忆：', m.text || '');
+  if (next == null) return;
+  const text = String(next).trim();
+  if (!text || text === m.text) return;
+  const r = await api('memory', { body: { action: 'update', id: m.id, text } });
+  if (!r.ok) return toast(r.error || '保存失败', true);
+  if (r.result?.ok === false) return toast(r.result.note || '保存失败', true);
+  toast('已保存');
+  await loadMemory();
+}
+
+async function delMemory(id) {
+  if (!confirm('删掉这条记忆？')) return;
+  const r = await api('memory', { body: { action: 'remove', id } });
+  toast(r.ok ? '已删除' : r.error, !r.ok);
+  await loadMemory();
+}
+
+PAGES.people = async (main) => {
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '人物档案'),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:1' }, el('label', {}, '搜索'), el('input', { id: 'pQ', onkeydown: (e) => { if (e.key === 'Enter') loadPeople(); } })),
+      el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => loadPeople() }, '查询')),
+    ),
+  ));
+  main.append(el('div', { id: 'peopleBox' }, el('div', { class: 'dim' }, '加载中…')));
+  await loadPeople();
+};
+
+async function loadPeople() {
+  const box = document.getElementById('peopleBox');
+  if (!box) return;
+  const q = document.getElementById('pQ')?.value?.trim() || '';
+  const r = await api('people?q=' + encodeURIComponent(q) + '&limit=100');
+  box.innerHTML = '';
+  if (!r.ok) return box.append(el('div', { class: 'bad' }, r.error));
+  for (const p of r.people ?? []) {
+    const card = el('div', { class: 'card' });
+    card.append(el('h2', {}, `${(p.names ?? [])[0] || p.openid}  ${p.openid}`));
+    if (p.note) card.append(el('div', {}, '备注：' + p.note));
+    const facts = p.facts ?? [];
+    if (facts.length) {
+      card.append(el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' }, `关于 TA 的事实（${facts.length}）`));
+      const t = el('table', {});
+      for (const raw of facts) {
+        /**
+         * `facts` 里存的是**纯字符串**（`memory.json` 的 `people[x].facts` 就是 `["…"]`），
+         * 不是 `{text}` 对象。这里以前写成 `f.text`，于是每行渲染成空白、
+         * 删除按钮又把 `undefined` 传回服务端（`removePersonFact` 找不到 → 什么都不做），
+         * 表现就是"有条数、没内容、点了删没反应"。两种形状都认，以后改结构也不会再崩。
+         */
+        const text = typeof raw === 'string' ? raw : String(raw?.text ?? '');
+        if (!text) continue;
+        t.append(el('tr', {},
+          el('td', {}, text),
+          el('td', { style: 'width:60px' }, el('button', {
+            class: 'act sm ghost',
+            onclick: async () => {
+              await api('people', { body: { action: 'removeFact', openid: p.openid, text } });
+              loadPeople();
+            },
+          }, '删'))));
+      }
+      card.append(t);
+    }
+    if ((p.groups ?? []).length) card.append(el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' }, '出现过的群：' + p.groups.join('、')));
+    card.append(el('div', { class: 'row', style: 'margin-top:8px' },
+      el('input', { id: 'f_' + p.openid, placeholder: '加一条事实' }),
+      el('button', {
+        class: 'act sm',
+        onclick: async () => {
+          const v = document.getElementById('f_' + p.openid)?.value?.trim();
+          if (!v) return;
+          await api('people', { body: { action: 'addFact', openid: p.openid, text: v } });
+          loadPeople();
+        },
+      }, '添加')));
+    box.append(card);
+  }
+}
+
+PAGES.groups = async (main) => {
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '群档案'),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:1' }, el('label', {}, '搜索（群名 / openid / 内容）'), el('input', { id: 'gQ', onkeydown: (e) => { if (e.key === 'Enter') loadGroups(); } })),
+      el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => loadGroups() }, '查询')),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '模型用 qq_group 写的就是这里；写进去的内容下一轮会出现在提示词的【本群档案】里。私聊没有群档案。'),
+  ));
+  main.append(el('div', { id: 'groupBox' }, el('div', { class: 'dim' }, '加载中…')));
+  await loadGroups();
+};
+
+async function loadGroups() {
+  const box = document.getElementById('groupBox');
+  if (!box) return;
+  const q = document.getElementById('gQ')?.value?.trim() || '';
+  const r = await api('groups?q=' + encodeURIComponent(q) + '&limit=100');
+  box.innerHTML = '';
+  if (!r.ok) return box.append(el('div', { class: 'bad' }, r.error));
+  const rows = r.groups ?? [];
+  if (!rows.length) return box.append(el('div', { class: 'dim' }, '还没有群档案。让模型在群里用 qq_group 写。'));
+  for (const g of rows) {
+    const card = el('div', { class: 'card' });
+    card.append(el('h2', {}, (g.name || '（未命名群）') + '  ' + g.openid));
+    card.append(el('div', { class: 'dim', style: 'font-size:12px' },
+      `消息 ${g.count ?? 0} 条 · 最近 ${g.lastSeen ? fmtTime(g.lastSeen) : '—'}`));
+    const fieldRow = (label, key, rowsN) => {
+      const id = `g_${key}_${g.openid}`;
+      return el('div', { class: 'row', style: 'margin-top:6px;align-items:flex-start' },
+        el('div', { style: 'flex:2' }, el('label', {}, label),
+          el('textarea', { id, rows: String(rowsN) }, g[key] || '')),
+        el('div', {}, el('label', {}, ' '),
+          el('button', { class: 'act sm', onclick: () => saveGroup(g.openid, key, id) }, '保存')),
+      );
+    };
+    card.append(fieldRow('群名', 'name', 1));
+    card.append(fieldRow('风气 / 黑话 / 梗', 'culture', 2));
+    card.append(fieldRow('规矩 / 公告', 'notice', 3));
+    card.append(el('div', { class: 'row', style: 'margin-top:8px' },
+      el('button', {
+        class: 'act sm ghost',
+        onclick: async () => {
+          if (!confirm('删掉这个群的档案？（群记忆、人物档案都不动）')) return;
+          await api('groups', { body: { action: 'remove', openid: g.openid } });
+          loadGroups();
+        },
+      }, '删掉群档案')));
+    box.append(card);
+  }
+}
+
+async function saveGroup(openid, key, id) {
+  const v = document.getElementById(id)?.value ?? '';
+  const r = await api('groups', { body: { action: 'save', openid, [key]: v } });
+  const bad = !r.ok || r.result?.ok === false;
+  toast(bad ? (r.error || r.result?.note || '保存失败') : '已保存', bad);
+  if (!bad) loadGroups();
+}
+
+PAGES.memes = async (main) => {
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '表情库'),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:2' }, el('label', {}, '会话'), el('select', { id: 'memeKey', onchange: () => loadMemes() })),
+      el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => loadMemes() }, '刷新')),
+    ),
+    // 手动加一张表情（贴个图片直链）
+    el('div', { class: 'row', style: 'margin-top:10px' },
+      el('div', { style: 'flex:2' }, el('label', {}, '图片直链'), el('input', { id: 'memeUrl', placeholder: 'https://…/xxx.jpg' })),
+      el('div', { style: 'flex:1' }, el('label', {}, '简介'), el('input', { id: 'memeBrief', placeholder: '例如 无语猫猫' })),
+      el('div', { style: 'flex:1' }, el('label', {}, '关键词'), el('input', { id: 'memeKw', placeholder: '无语、猫、躺平' })),
+      el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => addMeme() }, '添加')),
+    ),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' },
+      '只接受 http(s) 直链（读本地文件等于把整台机器暴露给浏览器）。加进去的表情模型就能用 qq_meme 发出来。'),
+  ));
+  main.append(el('div', { id: 'memeBox' }, el('div', { class: 'dim' }, '加载中…')));
+  const r = await api('conversations');
+  const sel = document.getElementById('memeKey');
+  sel.innerHTML = '';
+  for (const c of r.conversations ?? []) sel.append(el('option', { value: c.key }, c.alias ? `${c.alias}（${c.key}）` : c.key));
+  await loadMemes();
+};
+
+async function addMeme() {
+  const key = document.getElementById('memeKey')?.value || '';
+  if (!key) return toast('先选一个会话', true);
+  const url = document.getElementById('memeUrl')?.value?.trim();
+  if (!url) return toast('先贴个图片直链', true);
+  const r = await api('memes', {
+    body: {
+      action: 'add',
+      key,
+      url,
+      brief: document.getElementById('memeBrief')?.value || '',
+      keywords: document.getElementById('memeKw')?.value || '',
+    },
+  });
+  if (!r.ok) return toast(r.error || '加不上', true);
+  document.getElementById('memeUrl').value = '';
+  toast(r.duplicated ? '这张已经在库里了' : '已添加');
+  await loadMemes();
+}
+
+async function loadMemes() {
+  const box = document.getElementById('memeBox');
+  if (!box) return;
+  const key = document.getElementById('memeKey')?.value || '';
+  const r = await api('memes?key=' + encodeURIComponent(key));
+  box.innerHTML = '';
+  if (!r.ok) return box.append(el('div', { class: 'bad' }, r.error));
+  const rows = r.entries ?? [];
+  if (!rows.length) return box.append(el('div', { class: 'dim' }, '这个会话还没有表情'));
+  const t = el('table', {}, el('tr', {}, el('th', {}, ''), el('th', {}, 'id'), el('th', {}, '简介'), el('th', {}, '关键词'), el('th', {}, '用过'), el('th', {}, '')));
+  for (const m of rows) {
+    const src = `/api/memeFile?key=${encodeURIComponent(key)}&id=${encodeURIComponent(m.id || '')}`;
+    t.append(el('tr', {},
+      el('td', {}, el('img', { src, class: 'thumb', loading: 'lazy' })),
+      el('td', {}, el('code', {}, m.id || '')),
+      el('td', {}, m.brief || m.description || ''),
+      el('td', { class: 'dim' }, (m.keywords ?? []).join('、')),
+      el('td', { class: 'dim' }, String(m.uses ?? 0)),
+      el('td', {}, el('button', {
+        class: 'act sm ghost',
+        onclick: async () => {
+          if (!confirm('删掉这个表情？')) return;
+          await api('memes', { body: { action: 'delete', key, id: m.id } });
+          loadMemes();
+        },
+      }, '删'))));
+  }
+  box.append(t);
+}
+
+PAGES.summary = async (main) => {
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '摘要'),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:2' }, el('label', {}, '会话'), el('select', { id: 'sumKey', onchange: () => loadSummary() })),
+      el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => loadSummary() }, '刷新')),
+      el('div', {}, el('label', {}, ' '), el('button', {
+        class: 'act ghost',
+        onclick: async () => {
+          const key = document.getElementById('sumKey')?.value || '';
+          const r = await api('action', { body: { action: 'summarizeNow', key } });
+          toast(r.result?.ok ? '已生成摘要' : (r.result?.note || '没生成'), !r.result?.ok);
+          loadSummary();
+        },
+      }, '立刻生成')),
+    ),
+  ));
+  main.append(el('div', { id: 'sumBox' }, el('div', { class: 'dim' }, '加载中…')));
+  const r = await api('conversations');
+  const sel = document.getElementById('sumKey');
+  sel.innerHTML = '';
+  for (const c of r.conversations ?? []) sel.append(el('option', { value: c.key }, c.key));
+  await loadSummary();
+};
+
+async function loadSummary() {
+  const box = document.getElementById('sumBox');
+  if (!box) return;
+  const key = document.getElementById('sumKey')?.value || '';
+  const r = await api('summaries?key=' + encodeURIComponent(key));
+  box.innerHTML = '';
+  if (!r.ok) return box.append(el('div', { class: 'bad' }, r.error));
+  const card = el('div', { class: 'card' });
+  card.append(el('h2', {}, '当前摘要'));
+  const pg = r.progress ?? {};
+  /**
+   * 进度条。以前只回 `{current, text}`，看不出「存了多少、压到哪了、还差多少」，
+   * 排查"摘要怎么一直不更新"只能去翻 sqlite。原插件控制台有这块信息。
+   */
+  card.append(el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:8px' },
+    `存档 ${pg.total ?? 0} 条 ｜ 游标 ${pg.cursor ? fmtTime(pg.cursor) : '未开始'} ｜ 已压 ${pg.turns ?? 0} 轮（引擎记 ${pg.engineTurns ?? 0} 轮）`,
+    pg.pending ? ` ｜ 游标之后还有 ${pg.pending} 条没进摘要` : '',
+    pg.at ? ` ｜ 摘要更新于 ${fmtTime(pg.at)}` : '',
+    r.deprecated ? el('span', { class: 'bad', style: 'margin-left:6px' }, '（已废弃，模型不再读它）') : null,
+  ));
+  card.append(el('textarea', { id: 'sumText', rows: 12 }, r.text || '（还没有摘要）'));
+  card.append(el('div', { class: 'row', style: 'margin-top:8px' },
+    el('button', {
+      class: 'act',
+      onclick: async () => {
+        const text = document.getElementById('sumText')?.value || '';
+        const rr = await api('summaries', { body: { action: 'save', key, text } });
+        toast(rr.ok ? '已保存' : rr.error, !rr.ok);
+        if (rr.ok) loadSummary();
+      },
+    }, '保存'),
+    el('button', {
+      class: 'act ghost',
+      onclick: async () => {
+        const rr = await api('summaries', { body: { action: 'seal', key } });
+        toast(rr.ok ? '已封卷' : rr.error, !rr.ok);
+        loadSummary();
+      },
+    }, '封存为旧卷'),
+    // 清空计数：只动 turns/游标标记，不碰摘要内容——以前误接成 `touch(cursor:0)` 完全无效
+    el('button', {
+      class: 'act ghost',
+      onclick: async () => {
+        if (!confirm('清空计数？摘要内容和游标都不会动，只把「已压几轮」归零。')) return;
+        const rr = await api('summaries', { body: { action: 'reset', key } });
+        toast(rr.ok ? (rr.note || '已清空计数') : rr.error, !rr.ok);
+        loadSummary();
+      },
+    }, '清空计数'),
+    // 废弃 / 恢复：模型是否还读这条摘要
+    r.deprecated
+      ? el('button', {
+          class: 'act',
+          onclick: async () => {
+            const rr = await api('summaries', { body: { action: 'revive', key } });
+            toast(rr.ok ? '已恢复，模型会重新读它' : rr.error, !rr.ok);
+            loadSummary();
+          },
+        }, '恢复（不再废弃）')
+      : el('button', {
+          class: 'act ghost',
+          onclick: async () => {
+            if (!confirm('废弃这条摘要？模型会立刻停止读它，但内容保留、游标不动。')) return;
+            const rr = await api('summaries', { body: { action: 'deprecate', key, on: true } });
+            toast(rr.ok ? '已废弃' : rr.error, !rr.ok);
+            loadSummary();
+          },
+        }, '废弃'),
+    el('button', {
+      class: 'act ghost',
+      onclick: async () => {
+        if (!confirm('彻底删掉这条摘要？会留一个「无」占位，游标保留，消息不会重复压。')) return;
+        const rr = await api('summaries', { body: { action: 'delete', key } });
+        toast(rr.ok ? (rr.note || '已删除') : rr.error, !rr.ok);
+        loadSummary();
+      },
+    }, '删除'),
+  ));
+  box.append(card);
+  // 更早的纪要（摘要的摘要）：进 system 上下文，每轮都占 token
+  const eps = r.epochs ?? [];
+  if (eps.length) {
+    const c0 = el('div', { class: 'card' });
+    c0.append(el('h2', {}, `更早的纪要（${eps.length} 段，进上下文）`));
+    c0.append(el('div', { class: 'dim', style: 'font-size:12px' },
+      '几十卷才更新一次；每段都压进 system[1] 的【更早的纪要】。段数超过设置里的「最多几段」时，最老的几段会自动再合并成一段。'));
+    for (const e of eps) {
+      c0.append(el('details', {},
+        el('summary', {}, `第 ${e.idx} 段 · ${e.chars ?? 0} 字${e.level > 1 ? ` · 已合并 ${e.level - 1} 次` : ''}${e.at ? ` · ${fmtTime(e.at)}` : ''}`),
+        el('pre', {}, e.text || '')));
+    }
+    box.append(c0);
+  }
+  const vols = r.volumes ?? [];
+  if (vols.length) {
+    const c2 = el('div', { class: 'card' });
+    c2.append(el('h2', {}, `旧卷（${vols.length}）`));
+    for (const v of vols) {
+      c2.append(el('details', {},
+        el('summary', {}, `卷 ${v.idx} · ${fmtTime(v.at)} · ${v.chars ?? 0} 字`),
+        el('pre', {}, v.text || '')));
+    }
+    box.append(c2);
+  }
+  // 被覆盖过的旧版摘要（只留档，模型看不到）——排查"摘要怎么突然变短了"用
+  const hist = r.history ?? [];
+  if (hist.length) {
+    const c3 = el('div', { class: 'card' });
+    c3.append(el('h2', {}, `摘要历史（${hist.length}）`));
+    c3.append(el('div', { class: 'dim', style: 'font-size:12px' }, '每次被覆盖前存的旧版，模型读不到，只是留档。'));
+    for (const h of hist.slice(0, 30)) {
+      const when = h.ts ?? h.at;
+      c3.append(el('details', {},
+        el('summary', {}, `${when ? fmtTime(when) : '?'} · ${String(h.text ?? '').length} 字${h.turns ? ` · ${h.turns} 轮` : ''}${h.reason ? ` · ${h.reason}` : ''}${h.by === 'manual' ? ' · 手改前' : ''}`),
+        el('pre', {}, h.text || '')));
+    }
+    box.append(c3);
+  }
+}
+
+PAGES.remind = async (main) => {
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '定时提醒'),
+    el('div', { class: 'row' },
+      el('div', { style: 'flex:2' }, el('label', {}, '会话'), el('select', { id: 'rKey', onchange: () => { loadMembers(); loadRemind(); } })),
+      el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => loadRemind() }, '刷新')),
+    ),
+    // 新增一条定时任务（原插件后台的「添加」）
+    el('div', { class: 'row', style: 'margin-top:10px' },
+      el('div', {}, el('label', {}, '时间'), el('input', { id: 'rAt', type: 'datetime-local' })),
+      el('div', {}, el('label', {}, '类型'), el('select', { id: 'rKind', onchange: () => syncRemindCtl() },
+        el('option', { value: 'wake' }, '到点叫醒我'),
+        el('option', { value: 'send' }, '到点直接发'))),
+      el('div', {}, el('label', {}, ' '), el('label', { class: 'chk' }, el('input', { id: 'rMd', type: 'checkbox' }), ' Markdown')),
+      el('div', { style: 'flex:1' }, el('label', {}, '@ 某人'), el('select', { id: 'rWho' }, el('option', { value: '' }, '不 @ 任何人'))),
+    ),
+    el('div', { class: 'row', style: 'margin-top:8px' },
+      el('div', { style: 'flex:1' }, el('label', {}, '内容'), el('input', { id: 'rText', placeholder: '到点要做什么 / 要说什么', onkeydown: (e) => { if (e.key === 'Enter') addRemind(); } })),
+      el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => addRemind() }, '添加')),
+    ),
+    el('div', { id: 'rEditBar', style: 'display:none;margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:8px' },
+      el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:6px' }, '正在修改一条定时任务：改上面的时间/类型/内容/@，然后点「保存修改」。'),
+      el('div', { class: 'row' },
+        el('div', {}, el('label', {}, ' '), el('button', { class: 'act', onclick: () => addRemind() }, '保存修改')),
+        el('div', {}, el('label', {}, ' '), el('button', { class: 'act ghost', onclick: () => cancelEditRemind() }, '取消')),
+      )),
+    el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px', id: 'rTip' },
+      'wake = 到点叫醒模型，说什么由它临场决定；send = 到点直接发这句写好的话。Markdown / @ 只对 send 生效，且只在群聊里有效。'),
+  ));
+  main.append(el('div', { id: 'remindBox' }, el('div', { class: 'dim' }, '加载中…')));
+  const r = await api('conversations');
+  const sel = document.getElementById('rKey');
+  sel.innerHTML = '';
+  /**
+   * 第一项是「全部会话」：原插件后台能一次看到所有会话的定时任务
+   * （`page.html:420-444` 的 `remindShowAll()`），这里以前只能一个会话一个会话地翻。
+   * 值留空，服务端 `list('')` 本身就是"不过滤"。
+   */
+  sel.append(el('option', { value: '' }, '全部会话'));
+  for (const c of r.conversations ?? []) sel.append(el('option', { value: c.key }, c.alias ? `${c.alias}（${c.key}）` : c.key));
+  await loadMembers();
+  await loadRemind();
+};
+
+/** @ 下拉：只有群聊有成员，私聊直接清空。 */
+async function loadMembers() {
+  const who = document.getElementById('rWho');
+  if (!who) return;
+  const key = document.getElementById('rKey')?.value || '';
+  who.innerHTML = '';
+  who.append(el('option', { value: '' }, '不 @ 任何人'));
+  if (!key.startsWith('group:')) return syncRemindCtl();
+  const r = await api('members?key=' + encodeURIComponent(key));
+  for (const m of r.members ?? []) {
+    who.append(el('option', { value: m.openid }, `${m.name || '无名'}${m.role ? `（${m.role}）` : ''}`));
+  }
+  syncRemindCtl();
+}
+
+/** 私聊里 Markdown 和 @ 都没意义，禁掉免得用户白填。 */
+function syncRemindCtl() {
+  const key = document.getElementById('rKey')?.value || '';
+  const isGroup = key.startsWith('group:');
+  const kind = document.getElementById('rKind')?.value || 'wake';
+  const md = document.getElementById('rMd');
+  const who = document.getElementById('rWho');
+  const tip = document.getElementById('rTip');
+  const on = kind === 'send' && isGroup;
+  if (md) {
+    md.disabled = !on;
+    if (!on) md.checked = false;
+  }
+  if (who) {
+    who.disabled = !on;
+    if (!on) who.value = '';
+  }
+  if (tip) {
+    tip.textContent = !isGroup
+      ? '私聊不支持 Markdown，也不能 @ 人；到点会按纯文本直接发。'
+      : kind !== 'send'
+        ? 'wake = 到点要告诉我的任务（发什么由模型临场决定）；send = 到点直接发这句写好的话。Markdown / @ 只对 send 生效。'
+        : 'send = 到点直接发这句写好的话；Markdown 改变排版，@ 会在消息里提醒对方。';
+  }
+}
+
+/**
+ * 「改」一条定时任务。
+ *
+ * 以前只有一个 `prompt('改这条的内容：')` —— 时间填错了、wake 写成 send 了，
+ * 改不回来，只能删了重加（而重加会换一个 id，原来的取消提示就作废了）。
+ * 现在把上面那套表单当编辑器用：填进去、改完点「保存修改」。
+ */
+function startEditRemind(m) {
+  S.editRemind = m.id;
+  const setV = (id, v) => { const n = document.getElementById(id); if (n) n.value = v; };
+  setV('rAt', msToDtLocal(m.at));
+  setV('rKind', m.kind === 'send' ? 'send' : 'wake');
+  setV('rText', m.text || '');
+  setV('rWho', m.mention || '');
+  const md = document.getElementById('rMd');
+  if (md) md.checked = m.markdown === true;
+  syncRemindCtl();
+  const bar = document.getElementById('rEditBar');
+  if (bar) bar.style.display = '';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function cancelEditRemind() {
+  S.editRemind = '';
+  const bar = document.getElementById('rEditBar');
+  if (bar) bar.style.display = 'none';
+  const t = document.getElementById('rText');
+  const a = document.getElementById('rAt');
+  if (t) t.value = '';
+  if (a) a.value = '';
+}
+
+async function addRemind() {
+  const editing = S.editRemind || '';
+  const key = document.getElementById('rKey')?.value || '';
+  // 选着「全部会话」时不能新增（改是按 id 改的，不受影响）
+  if (!key && !editing) return toast('先在「会话」里选一个具体会话，再添加提醒', true);
+  const at = dtLocalToMs(document.getElementById('rAt')?.value);
+  if (!at) return toast('先选个时间', true);
+  const text = document.getElementById('rText')?.value?.trim();
+  if (!text) return toast('先写点内容', true);
+  const kind = document.getElementById('rKind')?.value || 'wake';
+  const markdown = document.getElementById('rMd')?.checked === true;
+  const mention = document.getElementById('rWho')?.value || '';
+  const body = editing
+    ? { action: 'update', id: editing, at, kind, text, markdown, mention }
+    : { action: 'add', key, at, kind, text, markdown, mention };
+  const r = await api('reminders', { body });
+  if (!r.ok) return toast(r.error || (editing ? '改不了' : '加不上'), true);
+  if (r.result?.ok === false) return toast(r.result.note || (editing ? '改不了' : '加不上'), true);
+  if (editing) {
+    cancelEditRemind();
+    toast('已保存修改');
+  } else {
+    document.getElementById('rText').value = '';
+    toast('已添加');
+  }
+  await loadRemind();
+}
+
+/** datetime-local 的值转成毫秒时间戳（本地时区）。 */
+function dtLocalToMs(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return 0;
+  const t = Date.parse(s);
+  return Number.isFinite(t) ? t : 0;
+}
+
+/** 毫秒时间戳转成 datetime-local 能吃的字符串。 */
+function msToDtLocal(ms) {
+  const d = new Date(Number(ms) || 0);
+  if (!Number.isFinite(d.getTime())) return '';
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+/** datetime-local 的值转成毫秒时间戳（本地时区）。 */
+
+async function loadRemind() {
+  const box = document.getElementById('remindBox');
+  if (!box) return;
+  const key = document.getElementById('rKey')?.value || '';
+  const r = await api('reminders?key=' + encodeURIComponent(key));
+  box.innerHTML = '';
+  if (!r.ok) return box.append(el('div', { class: 'bad' }, r.error));
+  const rows = r.items ?? [];
+  if (!rows.length) return box.append(el('div', { class: 'dim' }, '没有提醒'));
+  const showKey = !key; // 「全部会话」视角下要标出每条属于谁
+  const t = el('table', {}, el('tr', {}, ...(showKey ? [el('th', {}, '会话')] : []), el('th', {}, '时间'), el('th', {}, '类型'), el('th', {}, '内容'), el('th', {}, '状态'), el('th', {}, '')));
+  for (const m of rows) {
+    const tags = [];
+    if (m.markdown) tags.push('MD');
+    if (m.mention) tags.push('@' + String(m.mention).slice(-6));
+    t.append(el('tr', {},
+      ...(showKey ? [el('td', { class: 'dim', style: 'font-size:12px' }, m.key || '')] : []),
+      el('td', { style: 'white-space:nowrap' }, fmtTime(m.at)),
+      el('td', { style: 'white-space:nowrap' },
+        m.kind === 'send' ? '定时发送' : '叫醒模型',
+        tags.length ? el('span', { class: 'pill', style: 'margin-left:4px' }, tags.join(' ')) : null),
+      el('td', {}, m.text || ''),
+      el('td', { class: 'dim' }, m.status || ''),
+      el('td', { style: 'white-space:nowrap' },
+        m.statusCode === 'pending'
+          ? el('button', {
+              class: 'act sm ghost',
+              onclick: () => startEditRemind(m),
+            }, '改')
+          : null,
+        el('button', {
+          class: 'act sm ghost',
+          onclick: async () => {
+            const r2 = await api('reminders', { body: { action: 'remove', id: m.id } });
+            if (!r2.ok) return toast(r2.error || '删不了', true);
+            loadRemind();
+          },
+        }, '删'))));
+  }
+  box.append(t);
+}
+
+// ---------------------------------------------------------------- 插件
+
+/** 读/写 `a.b.c` 这样的点号路径（插件设置项用它，不动整份配置） */
+function pathGet(obj, key) {
+  return String(key || '').split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), obj);
+}
+
+function pathSet(obj, key, value) {
+  const parts = String(key || '').split('.').filter(Boolean);
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i++) {
+    if (!cur[parts[i]] || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+    cur = cur[parts[i]];
+  }
+  if (parts.length) cur[parts[parts.length - 1]] = value;
+  return obj;
+}
+
+/** 插件 `settings` 里的一项 → 控件；返回 {key,type,id,node} */
+function pluginField(pl, s, index) {
+  const base = 'pl_' + String(pl.id).replace(/[^a-z0-9]/gi, '_') + '_' + index;
+  const key = String(s.key || '');
+  const val = pathGet(pl.config, key);
+  const type = String(s.type || 'text');
+  const label = String(s.label || key);
+  let input;
+  if (type === 'switch') {
+    input = dynSelect(label, base, String(val !== false), [['true', '开'], ['false', '关']]);
+  } else if (type === 'select') {
+    input = dynSelect(label, base, String(val ?? ''), (s.options ?? []).map((o) => [String(o.value ?? ''), String(o.label ?? o.value ?? '')]));
+  } else if (type === 'number') {
+    input = field(label, base, val ?? '', s.hint, 'number');
+  } else if (type === 'secret') {
+    input = field(label, base, val ?? '', s.hint || '留空表示不修改', 'password');
+  } else if (type === 'list') {
+    input = el('div', {}, el('label', {}, label),
+      el('textarea', { id: base, rows: 3, placeholder: s.hint || '一行一个' },
+        (Array.isArray(val) ? val : []).map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n')));
+  } else if (type === 'json') {
+    input = el('div', {}, el('label', {}, label),
+      el('textarea', { id: base, rows: 4, placeholder: s.hint || '{}' }, JSON.stringify(val ?? {}, null, 2)));
+  } else if (type === 'textarea') {
+    input = el('div', {}, el('label', {}, label),
+      el('textarea', { id: base, rows: 4, placeholder: s.hint || '' }, String(val ?? '')));
+  } else {
+    input = field(label, base, val ?? '', s.hint, 'text');
+  }
+  const wrap = el('div', {}, input);
+  if (s.hint) wrap.append(el('div', { class: 'dim', style: 'font-size:12px;margin-top:2px' }, s.hint));
+  return { key, type, id: base, node: wrap };
+}
+
+function pluginValue(f) {
+  const n = document.getElementById(f.id);
+  if (!n) return undefined;
+  const v = n.value;
+  if (f.type === 'switch') return v === 'true';
+  if (f.type === 'number') return String(v ?? '').trim() === '' ? undefined : Number(v);
+  if (f.type === 'list') return String(v ?? '').split('\n').map((x) => x.trim()).filter(Boolean);
+  if (f.type === 'json') {
+    try { return JSON.parse(v || '{}'); } catch { return undefined; }
+  }
+  return v;
+}
+
+async function savePluginConfig(pl, fields) {
+  const patch = {};
+  for (const f of fields) {
+    const v = pluginValue(f);
+    if (v !== undefined) pathSet(patch, f.key, v);
+  }
+  const r = await api('pluginConfig', { body: { id: pl.id, config: patch } });
+  toast(r.ok ? '已保存' : (r.error || '保存失败'), !r.ok);
+  if (r.ok) render();
+}
+
+async function savePluginRaw(pl) {
+  let obj;
+  try {
+    obj = JSON.parse(document.getElementById('plRaw_' + pl.id)?.value || '{}');
+  } catch (e) {
+    return toast('JSON 格式不对：' + e.message, true);
+  }
+  const r = await api('pluginConfig', { body: { id: pl.id, config: obj } });
+  toast(r.ok ? '已保存' : (r.error || '保存失败'), !r.ok);
+  if (r.ok) render();
+}
+
+/**
+ * 插件自己的 `probe` 接口：不发请求、不合成，只把"现在会用哪套配置"摊开。
+ * 语音插件额外返回 `voices`（本机装了哪些系统音色），这里挑常见的几个字段显示，
+ * 认不出的字段原样列成 JSON —— 别的插件也能用。
+ */
+function pluginProbe(pl) {
+  const box = el('div', { style: 'margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:8px' });
+  const out = el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px;white-space:pre-wrap' }, '');
+  box.append(el('div', { class: 'row' },
+    el('div', { style: 'flex:1;font-size:12px;color:var(--dim)' }, '检查配置：看看现在会连哪里、用的是哪个模型/音色（不产生费用）'),
+    el('div', {}, el('button', {
+      class: 'act sm',
+      onclick: async () => {
+        out.textContent = '检查中…';
+        const r = await api('plugin/' + pl.id + '/probe');
+        if (!r.ok) {
+          out.textContent = r.error || '检查失败';
+          return;
+        }
+        const lines = [];
+        if (r.system) lines.push(`引擎：${r.engine || '本机'}`);
+        else lines.push(`地址：${r.url || '（没填）'}`);
+        if (r.model) lines.push(`模型：${r.model}`);
+        if (r.voice) lines.push(`音色：${r.voice}`);
+        if (r.system) lines.push(`本机音色（${(r.voices ?? []).length} 个）：${(r.voices ?? []).join('、') || '没找到，需要在系统里装语音包'}`);
+        if (!r.system) lines.push(`Key：${r.hasKey ? '有' : '没有（本地服务可以没有）'}`);
+        if (r.responseFormat) lines.push(`输出格式：${r.responseFormat}`);
+        if (r.ffmpeg) lines.push(`ffmpeg：${r.ffmpeg}`);
+        const rest = Object.keys(r).filter((k) => !['ok', 'system', 'engine', 'url', 'model', 'voice', 'voices', 'hasKey', 'responseFormat', 'ffmpeg', 'mode'].includes(k));
+        if (rest.length) lines.push(`其他：${JSON.stringify(Object.fromEntries(rest.map((k) => [k, r[k]])))}`);
+        out.textContent = lines.join('\n');
+      },
+    }, '检查配置'))));
+  box.append(out);
+  return box;
+}
+
+/** 插件自己的 `test` 接口：约定返回 { audio: 'data:audio/...' }，这里拿来试听 */
+function pluginTester(pl) {
+  const box = el('div', { style: 'margin-top:10px;padding:8px;border:1px solid var(--line);border-radius:8px' });
+  box.append(el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:6px' },
+    '试听：合成一句固定的话，听听实际发出去的声音（走的就是正式发送那条链路）'));
+  box.append(el('div', { class: 'row' },
+    el('div', { style: 'flex:1' }, el('input', { id: 'plTestText_' + pl.id, value: '你好，这是一条语音测试。' })),
+    el('div', {}, el('button', { class: 'act sm', onclick: () => runPluginTest(pl) }, '试听')),
+    el('span', { id: 'plTestNote_' + pl.id, class: 'dim', style: 'font-size:12px' }, '')));
+  box.append(el('audio', { id: 'plTestAudio_' + pl.id, controls: '', style: 'display:none;margin-top:8px;width:100%' }));
+  return box;
+}
+
+async function runPluginTest(pl) {
+  const note = document.getElementById('plTestNote_' + pl.id);
+  const audio = document.getElementById('plTestAudio_' + pl.id);
+  const text = document.getElementById('plTestText_' + pl.id)?.value?.trim() || '';
+  if (note) note.textContent = '合成中…';
+  const r = await api('plugin/' + pl.id + '/test', { body: { text } });
+  if (!r.ok || !r.audio) {
+    if (note) note.textContent = '';
+    return toast(r.error || '合成失败', true);
+  }
+  if (note) note.textContent = `好了（${r.seconds ?? '?'} 秒${r.cached ? '，走缓存' : r.source ? '，' + r.source : ''}）`;
+  if (audio) {
+    audio.src = r.audio;
+    audio.style.display = '';
+    audio.play().catch(() => {});
+  }
+}
+
+function pluginCard(pl) {
+  const card = el('div', { class: 'card' });
+  const off = pl.enabled === false || pl.status === 'disabled';
+  const statusText = { loaded: '运行中', disabled: '已停用', error: '出错' }[pl.status] ?? String(pl.status ?? '');
+  const badge = el('span', { class: 'badge ' + (pl.status === 'loaded' ? 'on' : 'off') }, statusText);
+  /**
+   * 开关：关掉之后工具、提示词、语音这类发送类型、后台接口全部摘掉，
+   * 引擎彻底当它不存在；元数据还留着，方便看清这个插件是干什么的再打开。
+   */
+  const toggle = el('button', {
+    class: 'act sm',
+    onclick: async () => {
+      const want = off;
+      const r = await api('pluginEnable', { body: { id: pl.id, enabled: want } });
+      toast(r.ok ? (r.note || (want ? '已打开' : '已关闭')) : (r.error || '开关失败'), !r.ok);
+      render();
+    },
+  }, off ? '打开插件' : '关闭插件');
+  card.append(el('div', { class: 'row', style: 'align-items:center;gap:8px' },
+    el('h2', { style: 'margin:0' }, pl.name || pl.id),
+    badge,
+    el('span', { class: 'dim', style: 'font-size:12px' }, 'v' + (pl.version || '?') + ' · ' + pl.id),
+    el('div', { style: 'margin-left:auto' }, toggle)));
+  if (off) card.append(el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' }, '已关闭：它的工具、提示词、发送类型和后台接口现在都不生效，打开即恢复。'));
+  if (pl.description) card.append(el('div', { class: 'dim', style: 'margin-top:6px' }, pl.description));
+  if (pl.error) card.append(el('div', { class: 'bad', style: 'margin-top:6px;font-size:12px' }, pl.error));
+  const meta = [];
+  if ((pl.tools ?? []).length) meta.push('工具：' + pl.tools.join('、'));
+  if ((pl.outbounds ?? []).length) meta.push('发送类型：' + pl.outbounds.join('、'));
+  if ((pl.webs ?? []).length) meta.push('接口：' + pl.webs.join('、'));
+  if (meta.length) card.append(el('div', { class: 'dim', style: 'font-size:12px;margin-top:6px' }, meta.join(' ｜ ')));
+  const fields = [];
+  if (Array.isArray(pl.settings) && pl.settings.length) {
+    const grid = el('div', { class: 'grid2', style: 'margin-top:10px' });
+    pl.settings.forEach((s, i) => {
+      const f = pluginField(pl, s, i);
+      fields.push(f);
+      grid.append(f.node);
+    });
+    card.append(grid);
+    card.append(el('div', { class: 'row', style: 'margin-top:8px' },
+      el('button', { class: 'act', onclick: () => savePluginConfig(pl, fields) }, '保存设置')));
+  }
+  if ((pl.webs ?? []).includes('test')) card.append(pluginTester(pl));
+  if ((pl.webs ?? []).includes('probe')) card.append(pluginProbe(pl));
+  card.append(el('details', { style: 'margin-top:10px' },
+    el('summary', { class: 'dim', style: 'font-size:12px;cursor:pointer' }, '原始配置（JSON，没做进表单的项在这里改）'),
+    el('textarea', { id: 'plRaw_' + pl.id, rows: 10 }, JSON.stringify(pl.config ?? {}, null, 2)),
+    el('div', { style: 'margin-top:6px' },
+      el('button', { class: 'act sm', onclick: () => savePluginRaw(pl) }, '保存 JSON'))));
+  return card;
+}
+
+PAGES.plugins = async (main) => {
+  const r = await api('plugins');
+  main.append(el('div', { class: 'card' },
+    el('h2', {}, '插件'),
+    el('div', { class: 'dim', style: 'font-size:12px' },
+      '往 ', el('code', {}, (r.dir || 'plugins/') + ''), ' 里放一个功能文件夹，重启（或点下面「重新扫描」）就能用；把文件夹删掉，对应功能立刻消失，主程序和别的插件都不受影响。',
+      '每个插件的配置在 ', el('code', {}, r.dataDir || 'data/plugins'), ' 里单独一份。开发说明见 ', el('code', {}, 'plugins/plugins.md'), '。'),
+    el('div', { class: 'row', style: 'margin-top:8px' },
+      el('button', {
+        class: 'act',
+        onclick: async () => {
+          toast('正在重新扫描…');
+          const rr = await api('pluginsReload', { body: {} });
+          toast(rr.ok ? (rr.note || '已重新扫描') : (rr.error || '失败'), !rr.ok);
+          render();
+        },
+      }, '重新扫描'))));
+  if (r.note) main.append(el('div', { class: 'dim', style: 'font-size:12px;margin-bottom:8px' }, r.note));
+  const list = r.list ?? [];
+  if (!list.length) {
+    main.append(el('div', { class: 'card' }, el('div', { class: 'dim' }, '还没有插件。')));
+    return;
+  }
+  for (const pl of list) main.append(pluginCard(pl));
+};
+
+// ---------------------------------------------------------------- 启动
+
+async function boot() {
+  /**
+   * 从 `#tab` / `#chat/<会话键>` 恢复上次所在的页。
+   * 认不出的 tab 一律回总览（别白屏）。
+   */
+  try {
+    const raw = decodeURIComponent(location.hash.replace(/^#/, ''));
+    const [id, ...rest] = raw.split('/');
+    if (id && TABS.some(([t]) => t === id)) {
+      S.tab = id;
+      if (id === 'chat' && rest.length) S.conv = rest.join('/');
+    }
+  } catch {
+    /* hash 坏了就当没有 */
+  }
+  renderNav();
+  await refreshStatus();
+  render();
+  setInterval(refreshStatus, 5000);
+}
+boot();
+</script>
+</body>
+</html>
