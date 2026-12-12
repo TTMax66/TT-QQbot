@@ -199,8 +199,8 @@ plugins/
 | --- | --- |
 | 本文件 | 装、配、用 |
 | [plugins/plugins.md](plugins/plugins.md) | 想加新功能的人 |
-| [展示/design-notes.md](../design-notes.md) | 想知道「为什么这么设计」的人：缓存命中率、提示词体积、记忆分层、沙箱边界（在程序目录的上一层，和交接文档放一起） |
-| `展示/HANDOFF.md` | 接手维护这个项目的人（改动记录、待办） |
+| [展示/design-notes.md](展示/design-notes.md) | 想知道「为什么这么设计」的人：缓存命中率、提示词体积、记忆分层、沙箱边界（在程序目录的上一层，和交接文档放一起） |
+| [展示/HANDOFF.md](展示/HANDOFF.md) | 接手维护这个项目的人（改动记录、待办） |
 
 ---
 
