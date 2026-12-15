@@ -158,7 +158,7 @@ function replyTool(config) {
       '· 不想说：不调，直接结束（沉默是允许的）；只想显式收尾可单独调 qq_reply{endTurn:true}，不会发出内容；\n' +
       '· 一轮可多次，但同一句话只调一次；\n' +
       '· 要连说几句就放进同一次调用：用 blank line（空行）隔开，或传 `splitLines:true` 按 newline 拆——别一句一次调用，每多调一次工具，整段上下文都要重发一遍；\n' +
-      '· 调完立刻发出，发错只能撤回，说之前想清楚。\n' +
+      '· 调完立刻发出，发错只能撤回，说之前想清楚；网络抖动第一次失败时会等自动重试结果再回执（最多几秒），别急着判断"没发出去"。\n' +
       '图片/表情/文件见各参数。',
     parameters: { type: 'object', properties, additionalProperties: false },
   };

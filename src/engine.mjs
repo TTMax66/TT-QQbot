@@ -2892,7 +2892,21 @@ export class Engine {
    * 只多做一件事：把结果按轮次攒起来，好让轮末的"说没说话"判断不失真。
    */
   async flushReply(key, msg, turnId) {
-    const r = await this.deliver(key, { scene: msg.scene, targetId: msg.targetId }, turnId);
+    const conv = { scene: msg.scene, targetId: msg.targetId };
+    let r = await this.deliver(key, conv, turnId);
+    /**
+     * **等自动重试结果再回执**（用户 2026-12-15 要求）。
+     *
+     * 以前第一次 POST 失败就立刻返回 `retried:1`，模型看到「投递失败，
+     * 已进入自动重试」会以为这条没发出去，于是又补一句「这条没发出去」，
+     * 而 0.8 秒后自动重试其实已经把原消息发出去了。回执必须等重试尘埃落定。
+     *
+     * 只对「调用即发」的路径生效；轮末投递（`deliver`）仍保持异步重试，
+     * 不拖慢一轮的收尾。
+     */
+    if (r && !r.busy && Number(r.retried) > 0) {
+      r = await this.settleRetries(key, conv, turnId, r);
+    }
     if (r && !r.busy) {
       const acc = this.sendStatsFor(turnId);
       acc.sent += Number(r.sent) || 0;
@@ -2906,6 +2920,55 @@ export class Engine {
      * 一句话调一次工具，要看整轮的数字（`executor` 用它决定要不要提醒一句）。
      */
     return { ...r, turn: { ...this.sendStatsFor(turnId) } };
+  }
+
+  /**
+   * 把 `deliverOnce` 挂到定时器上的重试，改成**就地等**。
+   *
+   * 做法：清掉 `scheduleRetry` 刚挂的定时器 → 按同样的退避时间睡一觉 →
+   * 再走一次 `deliver`。每次重试同样会去重、拆分、记账；失败满 2 次后
+   * `failItem` 会把这条记成真失败，`retried` 归零，循环自然结束。
+   *
+   * 为什么不在 `deliverOnce` 里直接重试：这里能同时清掉定时器，保证一条
+   * 消息不会被"就地重试"和"后台定时重试"发两遍；工具回执也只需要合并
+   * 两次投递的计数。
+   *
+   * @param {string} key
+   * @param {{scene:string,targetId:string}} conv
+   * @param {string|number|null} turnId
+   * @param {{sent:number,failed:number,duplicate:number,retried:number}} first
+   */
+  async settleRetries(key, conv, turnId, first) {
+    let r = { ...first };
+    // 2 次重试封顶（attempt 1 = 0.8s，attempt 2 = 1.6s），留一次余量防死循环
+    for (let guard = 0; guard < 4 && Number(r.retried) > 0; guard += 1) {
+      const t = this.retryTimers.get(key);
+      if (t) {
+        clearTimeout(t);
+        this.retryTimers.delete(key);
+      }
+      const pending = this.bufferFor(key).items ?? [];
+      const attempt = Math.max(0, ...pending.map((it) => Number(it?._retry) || 0));
+      if (!attempt) break;
+      const delay = Math.min(10_000, 800 * 2 ** Math.max(0, attempt - 1));
+      this.log(`[${key}] 发送失败，等 ${(delay / 1000).toFixed(1)}s 的重试结果`);
+      await sleep(delay);
+      const rr = await this.deliver(key, conv, turnId);
+      if (!rr) break;
+      if (rr.busy) {
+        // 另一路投递正在跑：它可能已经把这条发掉，稍等再看缓冲区
+        await sleep(200);
+        continue;
+      }
+      r = {
+        sent: (Number(r.sent) || 0) + (Number(rr.sent) || 0),
+        failed: (Number(r.failed) || 0) + (Number(rr.failed) || 0),
+        duplicate: (Number(r.duplicate) || 0) + (Number(rr.duplicate) || 0),
+        retried: Number(rr.retried) || 0,
+        busy: false,
+      };
+    }
+    return r;
   }
 
   sendStatsFor(turnId) {
