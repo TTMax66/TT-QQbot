@@ -30,6 +30,7 @@ const ALL = [
   ['trace-check', 'trace-check.mjs'],
   ['usage-check', 'usage-check.mjs'],
   ['edge-check', 'edge-check.mjs'],
+  ['retry-wait-check', 'retry-wait-check.mjs'],
   ['archive-check', 'archive-check.mjs'],
   ['summary-check', 'summary-check.mjs'],
   ['summary-extreme-check', 'summary-extreme-check.mjs'],
