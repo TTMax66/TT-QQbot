@@ -1,6 +1,6 @@
 {
   "name": "qqbot-standalone",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "QQ 官方机器人独立应用",
