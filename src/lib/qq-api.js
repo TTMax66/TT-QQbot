@@ -72,6 +72,24 @@ export function explainError(code, message) {
 }
 
 /**
+ * 把 fetch 的 "fetch failed" 展开成人话。
+ *
+ * Undici 抛出来的 TypeError 只有 `message: 'fetch failed'`，真正原因在 `cause`
+ * 里（`ENOTFOUND`=DNS 没解析、`ECONNRESET`=连接被重置、`UND_ERR_CONNECT_TIMEOUT`
+ * =连接超时……）。网络刚恢复/电脑刚唤醒时最常见的就是这类一次性抖动，
+ * 不把 cause 写出来，日志里只剩一句 "fetch failed"，根本猜不到是哪一种。
+ *
+ * @param {any} err
+ * @returns {string}
+ */
+export function netHint(err) {
+  const cause = err?.cause?.code || err?.cause?.message;
+  const msg = String(err?.message ?? err);
+  const body = /^网络错误/.test(msg) ? msg : `网络错误：${msg}`;
+  return cause ? `${body}（${cause}）` : body;
+}
+
+/**
  * 从 QQ 的错误响应体里取码。**两套字段都认**（2026-12 用户提醒）：
  *  · 网关/老接口常见 `{ code, message }` —— `11001 不支持的调用` 就是从这来的；
  *  · 官方「API 调用指南」写的是 `{ err_code, message, trace_id }`。
@@ -195,7 +213,18 @@ export class QqApi {
     try {
       token = await this.getToken();
     } catch (err) {
-      return { ok: false, status: 0, code: err?.message ?? 'token', data: null, hint: String(err?.message ?? err) };
+      /**
+       * token 接口的错分两类：网络层（fetch failed）要走 netHint 展开 cause；
+       * AppID/Secret 错这种业务错误则保留 explainError 的原文，别硬套"网络错误"。
+       */
+      const isNetwork = err?.name === 'TypeError' || String(err?.message ?? '') === 'fetch failed';
+      return {
+        ok: false,
+        status: 0,
+        code: err?.message ?? 'token',
+        data: null,
+        hint: isNetwork ? netHint(err) : String(err?.message ?? err),
+      };
     }
     const send = () =>
       fetch(this.base + path, {
@@ -209,7 +238,12 @@ export class QqApi {
     try {
       res = await send();
     } catch (err) {
-      return { ok: false, status: 0, code: 'network', data: null, hint: `网络错误：${err?.message ?? err}` };
+      /**
+       * fetch 失败时 `err.message` 只有一句没头没尾的 "fetch failed"，
+       * 真正原因（DNS 没解析、连接被重置、代理挂掉、超时）在 `err.cause` 里。
+       * 排查"过一会儿又自己好了"这种网络抖动时，必须把 cause 一起写出来。
+       */
+      return { ok: false, status: 0, code: 'network', data: null, hint: netHint(err) };
     }
     /**
      * 401：token 被提前撤销/重置 Secret 之后最常见。
